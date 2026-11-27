@@ -30,20 +30,28 @@ import java.util.List;
 @EnableWebSecurity
 public class SecurityConfig {
 
+    /**
+     * 无需 JWT 的匿名接口。
+     *
+     * <p>路径已包含 {@code /api} 前缀：前缀由 {@code WebMvcConfig} 的注解级
+     * {@code addPathPrefix} 提供，而非 {@code server.servlet.context-path}，
+     * 因此安全规则必须写完整 URI。</p>
+     */
     private static final String[] WHITE_LIST = {
-            "/health",
-            "/auth/login",
+            // 健康检查供容器探活
+            "/api/health",
+            // 支付回调由渠道服务器发起，不携带 JWT；安全性由回调签名校验保证
+            "/api/pay/callback",
             // 注销与刷新由 Controller 自行解析 Token：即使 Token 已过期也应返回统一业务错误而不是被过滤器拦截。
-            "/auth/logout",
-            "/auth/refresh",
-            // 容器错误转发目标：未放行时匿名访问不存在路径会被判未认证，404 变成 401
-            "/error",
-            "/doc.html",
-            "/webjars/**",
-            "/favicon.ico",
-            "/v3/api-docs/**",
-            "/swagger-ui/**",
-            "/swagger-resources/**"
+            "/api/auth/login",
+            "/api/auth/logout",
+            "/api/auth/refresh",
+            // WebSocket 握手不携带 JWT；设备身份由配对令牌校验。握手地址不受注解前缀影响，
+            // 但前端按 /api/ws/device 拼接，两个地址都需放行。
+            "/ws/device",
+            "/ws/device/**",
+            "/api/ws/device",
+            "/api/ws/device/**"
     };
 
     private static final List<String> DEFAULT_ALLOWED_ORIGINS =
@@ -84,8 +92,16 @@ public class SecurityConfig {
                         .requestMatchers(WHITE_LIST).permitAll()
                         // 管理端接口在 URL 层再兜一层：即使新增的 Controller 忘记调用 requireAdmin()，
                         // 非管理员也只能拿到 403，避免因遗漏校验直接越权。
-                        .requestMatchers("/admin/**").hasRole("ADMIN")
-                        .anyRequest().authenticated())
+                        .requestMatchers("/api/admin/**").hasRole("ADMIN")
+                        // 后端接口全部落在 /api 下（见 WebMvcConfig），必须携带 JWT。
+                        .requestMatchers("/api/**").authenticated()
+                        // 容器错误转发目标与接口文档由后端自身提供，必须放行；
+                        // 页面与前端静态资源由 Nginx 托管，不经过后端，无需在此登记。
+                        .requestMatchers("/error", "/doc.html", "/swagger-ui.html", "/swagger-ui/**",
+                                "/v3/api-docs/**", "/swagger-resources/**", "/webjars/**").permitAll()
+                        // 兜底拒绝：新增的非 /api 路径若忘记登记，默认匿名访问不了，
+                        // 而不是像 permitAll 那样静默公开。
+                        .anyRequest().denyAll())
                 // 认证失败与权限不足分别交给两个 Handler，保证始终返回统一的 JSON 结构，
                 // 而不是 Spring Security 默认的 HTML 登录页或空响应。
                 .exceptionHandling(ex -> ex
