@@ -211,7 +211,7 @@ CREATE TABLE IF NOT EXISTS biz_order (
     deleted     TINYINT        NOT NULL DEFAULT 0 COMMENT '逻辑删除',
     PRIMARY KEY (id),
     UNIQUE KEY uk_biz_order_no (order_no),
-    KEY idx_biz_order_user (user_id, deleted, created_at),
+    KEY idx_biz_order_user (user_id, deleted, id),
     -- 资金类表必须能追溯到真实用户，避免脏数据产生孤儿订单
     CONSTRAINT fk_biz_order_user FOREIGN KEY (user_id) REFERENCES sys_user (id)
 ) ENGINE = InnoDB
@@ -229,7 +229,7 @@ CREATE TABLE IF NOT EXISTS wallet_account (
     updated_at     DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     deleted        TINYINT        NOT NULL DEFAULT 0 COMMENT '逻辑删除',
     PRIMARY KEY (id),
-    UNIQUE KEY uk_wallet_account_user (user_id),
+    UNIQUE KEY uk_wallet_account_user (user_id, deleted),
     CONSTRAINT fk_wallet_account_user FOREIGN KEY (user_id) REFERENCES sys_user (id)
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
@@ -247,7 +247,7 @@ CREATE TABLE IF NOT EXISTS wallet_transaction (
     PRIMARY KEY (id),
     -- 幂等键唯一：支付回调/客户端重试只会入账一次（NULL 不受唯一约束限制）
     UNIQUE KEY uk_wallet_transaction_biz_no (biz_no),
-    KEY idx_wallet_transaction_user (user_id, created_at),
+    KEY idx_wallet_transaction_user (user_id, id),
     CONSTRAINT fk_wallet_transaction_user FOREIGN KEY (user_id) REFERENCES sys_user (id)
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
@@ -292,7 +292,7 @@ CREATE TABLE IF NOT EXISTS user_subscription (
     updated_at        DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     deleted           TINYINT     NOT NULL DEFAULT 0 COMMENT '逻辑删除',
     PRIMARY KEY (id),
-    UNIQUE KEY uk_user_subscription_active (user_id, active_flag),
+    UNIQUE KEY uk_user_subscription_active (user_id, active_flag, deleted),
     KEY idx_user_subscription_user (user_id, status, deleted),
     CONSTRAINT fk_user_subscription_user FOREIGN KEY (user_id) REFERENCES sys_user (id)
 ) ENGINE = InnoDB
@@ -358,24 +358,6 @@ CREATE TABLE IF NOT EXISTS billing_rule (
   DEFAULT CHARSET = utf8mb4
   COLLATE = utf8mb4_general_ci COMMENT = '计费规则';
 
-CREATE TABLE IF NOT EXISTS moderation_report (
-    id          BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
-    target_type VARCHAR(16)  NOT NULL COMMENT '举报对象类型：IMAGE / VIDEO / ARTIFACT / TEXT',
-    target_id   BIGINT       NOT NULL COMMENT '举报对象 ID',
-    reason      VARCHAR(255) NOT NULL COMMENT '举报原因',
-    reporter_id BIGINT                DEFAULT NULL COMMENT '举报人',
-    status      VARCHAR(16)  NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING / RESOLVED / REJECTED',
-    result      VARCHAR(255)          DEFAULT NULL COMMENT '处理结果',
-    created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-    updated_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
-    deleted     TINYINT      NOT NULL DEFAULT 0 COMMENT '逻辑删除',
-    PRIMARY KEY (id),
-    KEY idx_moderation_report_status (status, deleted),
-    KEY idx_moderation_report_target (target_type, target_id, deleted)
-) ENGINE = InnoDB
-  DEFAULT CHARSET = utf8mb4
-  COLLATE = utf8mb4_general_ci COMMENT = '内容举报';
-
 CREATE TABLE IF NOT EXISTS user_coupon (
     id         BIGINT      NOT NULL AUTO_INCREMENT COMMENT '主键',
     user_id    BIGINT      NOT NULL COMMENT '领取用户',
@@ -408,7 +390,7 @@ CREATE TABLE IF NOT EXISTS moderation_sensitive_word (
     updated_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     deleted    TINYINT     NOT NULL DEFAULT 0 COMMENT '逻辑删除',
     PRIMARY KEY (id),
-    KEY idx_sensitive_word_word (word, deleted),
+    UNIQUE KEY uk_sensitive_word_word (word, deleted),
     KEY idx_sensitive_word_category (category, deleted)
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
