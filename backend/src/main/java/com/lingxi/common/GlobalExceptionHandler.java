@@ -8,13 +8,18 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
+import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -49,7 +54,6 @@ public class GlobalExceptionHandler {
             ResultCode.COUPON_NOT_FOUND.getCode(),
             ResultCode.REDEEM_CODE_NOT_FOUND.getCode(),
             ResultCode.BILLING_RULE_NOT_FOUND.getCode(),
-            ResultCode.MODERATION_REPORT_NOT_FOUND.getCode(),
             ResultCode.SENSITIVE_WORD_NOT_FOUND.getCode()));
 
     /** 越权/状态不允许类业务码 → 403。 */
@@ -105,7 +109,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ConstraintViolationException.class)
     public ResponseEntity<Result<Void>> handleConstraintViolation(ConstraintViolationException ex) {
         // 方法参数上的约束校验（如 @Validated + @NotBlank）失败时走到这里。
-        return build(HttpStatus.BAD_REQUEST, ResultCode.PARAM_ERROR.getCode(), ex.getMessage());
+        // 只取第一条违规的字段级提示，不直接回传 ex.getMessage()（含方法名与参数路径，属实现细节泄露）。
+        String message = ex.getConstraintViolations().stream()
+                .findFirst()
+                .map(ConstraintViolation::getMessage)
+                .orElse(ResultCode.PARAM_ERROR.getMessage());
+        return build(HttpStatus.BAD_REQUEST, ResultCode.PARAM_ERROR.getCode(), message);
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
@@ -141,6 +150,38 @@ public class GlobalExceptionHandler {
         log.warn("No handler found: {} {}", ex.getHttpMethod(), ex.getRequestURL());
         return build(HttpStatus.NOT_FOUND, ResultCode.API_NOT_FOUND.getCode(),
                 ResultCode.API_NOT_FOUND.getMessage());
+    }
+
+    /**
+     * 静态资源未命中：Spring 6.1 起由 ResourceHttpRequestHandler 抛 NoResourceFoundException。
+     * 若落入兜底的 Exception 处理器，路径写错会被误报成 500 并刷 error 日志。
+     */
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<Result<Void>> handleNoResourceFound(NoResourceFoundException ex) {
+        log.debug("No resource found: {}", ex.getResourcePath());
+        return build(HttpStatus.NOT_FOUND, ResultCode.API_NOT_FOUND.getCode(),
+                ResultCode.API_NOT_FOUND.getMessage());
+    }
+
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<Result<Void>> handleMissingParameter(MissingServletRequestParameterException ex) {
+        // 缺少必填查询参数属于客户端错误，不能落到 500
+        return build(HttpStatus.BAD_REQUEST, ResultCode.PARAM_ERROR.getCode(),
+                "缺少必要参数 " + ex.getParameterName());
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<Result<Void>> handleMediaTypeNotSupported(HttpMediaTypeNotSupportedException ex) {
+        log.warn("Unsupported media type: {}", ex.getContentType());
+        return build(HttpStatus.UNSUPPORTED_MEDIA_TYPE, ResultCode.PARAM_ERROR.getCode(),
+                ResultCode.PARAM_ERROR.getMessage());
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<Result<Void>> handleMaxUploadSize(MaxUploadSizeExceededException ex) {
+        log.warn("Upload size exceeded: {}", ex.getMessage());
+        return build(HttpStatus.PAYLOAD_TOO_LARGE, ResultCode.PARAM_ERROR.getCode(),
+                "上传文件超出大小限制");
     }
 
     @ExceptionHandler(DuplicateKeyException.class)
