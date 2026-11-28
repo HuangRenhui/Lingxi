@@ -92,7 +92,6 @@ public enum ResultCode {
     REDEEM_CODE_NOT_FOUND(9102, "兑换码不存在"),
     REDEEM_CODE_ALREADY_USED(9103, "兑换码已被使用或作废"),
     BILLING_RULE_NOT_FOUND(9104, "计费规则不存在"),
-    MODERATION_REPORT_NOT_FOUND(9105, "举报记录不存在"),
     SUBSCRIPTION_PLAN_KEY_TAKEN(9106, "套餐标识已存在"),
     SENSITIVE_WORD_NOT_FOUND(9107, "敏感词不存在"),
     CONTENT_SENSITIVE(9108, "内容包含敏感词");
