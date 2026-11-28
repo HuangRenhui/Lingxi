@@ -100,10 +100,12 @@ public class ArtifactController {
     }
 
     /**
-     * 删除单个产物（逻辑删除，进入回收站）。
+     * 彻底删除单个产物（物理删除，不可恢复）。
+     *
+     * <p>移入回收站请使用 {@code PUT /artifacts/{id}} 传 {@code trashed=1}，不是本接口。</p>
      */
     @DeleteMapping("/{id}")
-    @Operation(summary = "删除产物")
+    @Operation(summary = "彻底删除产物")
     public Result<Void> delete(@PathVariable Long id) {
         artifactService.delete(id);
         return Result.success();

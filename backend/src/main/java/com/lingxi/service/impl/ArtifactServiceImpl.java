@@ -224,14 +224,15 @@ public class ArtifactServiceImpl implements ArtifactService {
     public void delete(Long id) {
         // 先校验归属，避免越权删除
         getOwnedArtifact(id);
-        artifactMapper.deleteById(id);
+        // 彻底删除是物理删除，数据库行不再保留
+        artifactMapper.physicalDeleteById(id);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteBatch(List<Long> ids) {
         List<Artifact> artifacts = loadOwned(ids);
-        artifactMapper.deleteBatchIds(artifacts.stream().map(Artifact::getId).toList());
+        artifactMapper.physicalDeleteByIds(artifacts.stream().map(Artifact::getId).toList());
     }
 
     /** 批量校验归属：任一 ID 不存在或不属于当前用户即整体失败。 */
