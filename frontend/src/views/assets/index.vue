@@ -112,6 +112,16 @@
             移入回收站
           </el-button>
           <el-button v-else size="small" round type="success" plain @click="restoreSelected">批量还原</el-button>
+          <el-button
+            v-if="tab === 'trash'"
+            size="small"
+            round
+            type="danger"
+            plain
+            @click="destroySelected"
+          >
+            彻底删除
+          </el-button>
           <el-button size="small" round link @click="selected = []">取消</el-button>
         </div>
       </div>
@@ -146,7 +156,7 @@ import StatCard from '@/components/StatCard.vue'
 import TabStrip from '@/components/TabStrip.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import TablePager from '@/components/TablePager.vue'
-import { batchUpdateArtifacts, deleteArtifact, listArtifacts, updateArtifact } from '@/api/artifact'
+import { batchUpdateArtifacts, deleteArtifact, deleteArtifacts, listArtifacts, updateArtifact } from '@/api/artifact'
 import { classOf } from '@/utils/text'
 
 const router = useRouter()
@@ -474,6 +484,31 @@ async function restoreSelected() {
     await batchUpdateArtifacts({ ids: targets.map(item => item.id), trashed: 0 })
     ElMessage.success('已批量还原')
     selected.value = []
+    refresh()
+  } catch (error) {
+    // 请求层已提示
+  }
+}
+
+async function destroySelected() {
+  const targets = assets.value.filter(item => isSelected(item.id) && item.trashed)
+  if (!targets.length) {
+    ElMessage.info('请先选择回收站中的作品')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `将永久删除 ${targets.length} 个作品，删除后不可恢复，确认继续？`,
+      '彻底删除',
+      { type: 'warning', confirmButtonText: '彻底删除', cancelButtonText: '取消' }
+    )
+  } catch (error) {
+    return
+  }
+  try {
+    await deleteArtifacts(targets.map(item => item.id))
+    selected.value = []
+    ElMessage.success(`已彻底删除 ${targets.length} 个作品`)
     refresh()
   } catch (error) {
     // 请求层已提示
