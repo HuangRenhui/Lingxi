@@ -228,7 +228,7 @@ const routes = [
         path: 'moderation',
         name: 'AdminModeration',
         component: () => import('@/views/admin/moderation/index.vue'),
-        meta: { title: '内容审核' }
+        meta: { title: '敏感词库' }
       },
       {
         path: 'usage',

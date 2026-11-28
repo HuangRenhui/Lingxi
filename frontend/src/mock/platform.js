@@ -24,9 +24,7 @@ import {
 } from '@/mock/admin'
 import {
   loadAdminPlans,
-  loadModerationQueue,
   loadRefunds,
-  saveModerationQueue,
   saveRefunds
 } from '@/mock/admin-extra'
 import {
@@ -393,55 +391,6 @@ export function requestRefund(orderId, reason) {
   target.status = 'refunding'
   saveOrders(orders)
   return true
-}
-
-/* ---------- 内容审核 ---------- */
-
-export function listModeration() {
-  const identity = currentIdentity()
-  const derived = loadAssets()
-    .filter(asset => asset.status === 'PENDING' || asset.status === 'REJECTED')
-    .map(asset => ({
-      id: asset.id,
-      type: asset.type,
-      title: asset.title,
-      user: identity.nickname,
-      tool: asset.tool,
-      prompt: asset.prompt,
-      url: asset.thumb || asset.url,
-      risk: '低',
-      createdAt: asset.createdAt,
-      status: asset.status === 'PENDING' ? 'PENDING' : 'REJECTED'
-    }))
-  return [...derived, ...loadModerationQueue()]
-}
-
-export function moderateAsset(id, action, reason = '') {
-  const assets = loadAssets()
-  const target = assets.find(asset => asset.id === id)
-  if (!target) {
-    const queue = loadModerationQueue()
-    const item = queue.find(entry => entry.id === id)
-    if (item) {
-      item.status = action
-      saveModerationQueue(queue)
-    }
-    return
-  }
-  target.status = action
-  if (action === 'REJECTED') {
-    target.trashed = false
-    target.rejectReason = reason
-  }
-  saveAssets(assets)
-  notify({
-    category: 'system',
-    title: action === 'APPROVED' ? '作品审核通过' : '作品未通过审核',
-    content:
-      action === 'APPROVED'
-        ? `「${target.title}」已通过审核，可在公开画廊展示。`
-        : `「${target.title}」未通过审核：${reason || '内容不符合规范'}。`
-  })
 }
 
 /* ---------- 写入：用户行为 → 账本 ---------- */

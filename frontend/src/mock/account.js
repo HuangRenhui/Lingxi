@@ -677,7 +677,6 @@ export function resetDemoState() {
     'lingxi-admin-coupons',
     'lingxi-admin-plans',
     'lingxi-admin-plan-logs',
-    'lingxi-admin-moderation',
     'lingxi-admin-sensitive-words',
     'lingxi-admin-billing-rules',
     'lingxi-admin-model-catalog',

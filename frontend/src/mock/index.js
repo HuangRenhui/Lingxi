@@ -252,8 +252,7 @@ const BACKEND_PATH_PATTERNS = [
   /^\/admin\/subscription-plans(\/|$)/,
   /^\/admin\/coupons(\/|$)/,
   /^\/admin\/redeem-codes(\/|$)/,
-  /^\/admin\/billing-rules(\/|$)/,
-  /^\/admin\/moderation-reports(\/|$)/
+  /^\/admin\/billing-rules(\/|$)/
 ]
 
 /** axios 内置适配器（浏览器下为 xhr），用于放行已接后端的请求 */

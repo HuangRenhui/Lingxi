@@ -3,7 +3,7 @@ import dayjs from 'dayjs'
 /**
  * 运营后台扩展演示数据。
  *
- * 覆盖退款对账、兑换码、优惠券、订阅套餐、内容审核、敏感词、
+ * 覆盖退款对账、兑换码、优惠券、订阅套餐、敏感词、
  * 计费规则、操作日志、实时监控与报表。
  * 数据以 localStorage 持久化，接入后端后可直接替换对应的读写函数。
  */
@@ -14,7 +14,6 @@ const KEYS = {
   redeemCodes: 'lingxi-admin-redeem-codes',
   coupons: 'lingxi-admin-coupons',
   plans: 'lingxi-admin-plans',
-  moderation: 'lingxi-admin-moderation',
   sensitiveWords: 'lingxi-admin-sensitive-words',
   billingRules: 'lingxi-admin-billing-rules',
   operationLogs: 'lingxi-admin-operation-logs',
@@ -265,82 +264,7 @@ export function saveAdminPlans(list) {
   write(KEYS.plans, list)
 }
 
-/* ---------- 内容审核 ---------- */
-
-const MODERATION_SEED = [
-  {
-    id: 'md-1',
-    type: 'image',
-    title: '雨夜街区品牌海报',
-    user: '陈屿',
-    tool: 'OpenAI Image',
-    prompt: '雨夜霓虹街区，品牌主视觉海报，带中文标题排版',
-    url: '/images/showcase-sc-gpt-poster.jpg',
-    risk: '低',
-    createdAt: stamp(0, 19, 42),
-    status: 'PENDING'
-  },
-  {
-    id: 'md-2',
-    type: 'video',
-    title: '沙海日落环拍',
-    user: '林一诺',
-    tool: 'Sora',
-    prompt: '云层之上的日落，镜头环绕，电影感',
-    url: '/images/showcase-sc-gpt-lamp.jpg',
-    risk: '低',
-    createdAt: stamp(0, 16, 8),
-    status: 'PENDING'
-  },
-  {
-    id: 'md-3',
-    type: 'image',
-    title: '人物肖像尝试',
-    user: '周墨',
-    tool: 'Nano Banana',
-    prompt: '写实人物肖像，室内自然光',
-    url: '/images/showcase-sc-nano-portrait.jpg',
-    risk: '中',
-    createdAt: stamp(1, 11, 26),
-    status: 'PENDING'
-  },
-  {
-    id: 'md-4',
-    type: 'image',
-    title: '工业设计渲染',
-    user: '苏晚',
-    tool: 'SeeDream',
-    prompt: '家用雨水收集器，工业设计渲染图',
-    url: '/images/showcase-sc-nano-rain.jpg',
-    risk: '低',
-    createdAt: stamp(2, 14, 50),
-    status: 'APPROVED'
-  },
-  {
-    id: 'md-5',
-    type: 'video',
-    title: '水墨转场素材',
-    user: '何川',
-    tool: 'SeeDance',
-    prompt: '水墨笔触流动转场，东方风格',
-    url: '/images/showcase-sc-seedance-ink.jpg',
-    risk: '低',
-    createdAt: stamp(3, 10, 12),
-    status: 'APPROVED'
-  },
-  {
-    id: 'md-6',
-    type: 'image',
-    title: '竞品对比图',
-    user: '陈屿',
-    tool: 'Ideogram',
-    prompt: '产品对比海报，含品牌标识',
-    url: '/images/showcase-sc-maestro-china.jpg',
-    risk: '高',
-    createdAt: stamp(4, 17, 34),
-    status: 'REJECTED'
-  }
-]
+/* ---------- 敏感词 ---------- */
 
 const WORD_SEED = [
   { id: 'sw-1', word: '违禁品交易', category: '交易', level: '高', hits: 12, enabled: true, createdAt: stamp(30, 9, 0) },
@@ -354,14 +278,6 @@ const WORD_SEED = [
   { id: 'sw-9', word: '黑客接单', category: '违法', level: '高', hits: 2, enabled: false, createdAt: stamp(15, 10, 0) },
   { id: 'sw-10', word: '软色情', category: '色情', level: '高', hits: 7, enabled: true, createdAt: stamp(12, 10, 0) }
 ]
-
-export function loadModerationQueue() {
-  return seed(KEYS.moderation, MODERATION_SEED)
-}
-
-export function saveModerationQueue(list) {
-  write(KEYS.moderation, list)
-}
 
 export function loadSensitiveWords() {
   return seed(KEYS.sensitiveWords, WORD_SEED)
@@ -427,7 +343,6 @@ const LOG_SEED = [
   { id: 'lg-2', createdAt: stamp(0, 18, 30), operator: 'admin', module: '积分管理', action: '调整积分', target: 'linyinuo', ip: '192.168.1.24', result: 'SUCCESS', detail: '增加 200 积分，备注：活动补偿' },
   { id: 'lg-3', createdAt: stamp(0, 15, 4), operator: 'admin', module: '支付平台', action: '更新渠道配置', target: '支付宝', ip: '192.168.1.24', result: 'SUCCESS', detail: '费率 3.6% → 3.2%，结算周期 T+1' },
   { id: 'lg-4', createdAt: stamp(0, 11, 46), operator: 'ops', module: '模型接入', action: '切换速率档位', target: 'OpenAI', ip: '10.0.3.18', result: 'SUCCESS', detail: '正常 → 降速，RPM 1200 → 600' },
-  { id: 'lg-5', createdAt: stamp(0, 9, 20), operator: 'admin', module: '内容审核', action: '驳回产物', target: 'md-6', ip: '192.168.1.24', result: 'SUCCESS', detail: '驳回原因：含未授权品牌标识' },
   { id: 'lg-6', createdAt: stamp(1, 21, 8), operator: 'ops', module: '系统设置', action: '开启维护模式', target: '站点', ip: '10.0.3.18', result: 'FAILED', detail: '校验失败：存在运行中任务，操作被拒绝' },
   { id: 'lg-7', createdAt: stamp(1, 16, 32), operator: 'admin', module: '订单管理', action: '导出订单', target: '2026-11 已完成', ip: '192.168.1.24', result: 'SUCCESS', detail: '导出 42 条记录' },
   { id: 'lg-8', createdAt: stamp(2, 10, 15), operator: 'admin', module: '订阅套餐', action: '修改套餐价格', target: '专业版', ip: '192.168.1.24', result: 'SUCCESS', detail: '月付 ¥78 → ¥68' },
