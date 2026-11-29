@@ -71,6 +71,9 @@ function isAdminRequest(config) {
   return path === ADMIN_BASE || path.startsWith(`${ADMIN_BASE}/`)
 }
 
+/** 只有幂等方法才允许刷新令牌后自动重放；写操作重放会造成重复下单/重复扣费。 */
+const SAFE_REPLAY_METHODS = new Set(['get', 'head', 'options'])
+
 function redirectToLogin(path = '/login') {
   if (redirecting || window.location.pathname === path) return
   redirecting = true
@@ -148,6 +151,12 @@ function handle401(config) {
   }
   return refreshToken()
     .then(token => {
+      // 写操作不自动重放：服务端可能已经执行但响应 401（网关超时、实例切换），
+      // 重放会造成重复下单、重复扣费；刷新成功后让用户手动重试。
+      if (!SAFE_REPLAY_METHODS.has(String(config?.method || 'get').toLowerCase())) {
+        ElMessage.warning('登录状态已刷新，请重新提交')
+        return Promise.reject(new Error('登录状态已刷新，请重新提交'))
+      }
       config.headers = config.headers || {}
       config.headers.Authorization = `Bearer ${token}`
       return service(config)
@@ -161,7 +170,8 @@ function handle401(config) {
 
 service.interceptors.request.use(config => {
   const admin = isAdminRequest(config)
-  const token = admin ? getAdminToken() || getToken() : getToken()
+  // 后台请求只认后台令牌：回退到普通用户令牌，等于让任意登录用户直接打管理端接口
+  const token = admin ? getAdminToken() : getToken()
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
     // 记录本次请求使用的令牌，401 时可判断是否已被其他标签页刷新

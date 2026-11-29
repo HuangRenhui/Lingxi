@@ -101,7 +101,10 @@ export function parseJwtPayload(token) {
 export function isTokenValid(token) {
   const payload = parseJwtPayload(token)
   if (!payload) return false
-  if (payload.exp && Date.now() >= Number(payload.exp) * 1000) return false
+  // 没有 exp 的令牌无法判断有效期：宁可当作失效，也不要让用户进入
+  // 「看似已登录、每个请求都 401 再被踢回登录页」的状态
+  if (!payload.exp) return false
+  if (Date.now() >= Number(payload.exp) * 1000) return false
   return true
 }
 
@@ -178,8 +181,12 @@ export function getAdminSession() {
   // 读操作不做删除，清理交给守卫与登出流程，避免一次读到过期令牌就静默登出
   const token = getAdminToken()
   if (!token || !isTokenValid(token)) return null
+  // 角色以令牌载荷为准：localStorage 里的会话对象可被任意改写，
+  // 只校验 username 等于把后台页面的防线交给用户自己
+  const role = String(parseJwtPayload(token)?.role || session.role || '').toUpperCase()
+  if (role !== 'ADMIN') return null
   if (session.expiresAt && Date.now() >= Number(session.expiresAt)) return null
-  return { ...session, token }
+  return { ...session, token, role: 'ADMIN' }
 }
 
 export function setAdminSession(session) {

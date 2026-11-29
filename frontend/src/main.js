@@ -11,8 +11,9 @@ import { registerIcons } from './plugins/icons'
 import './styles/index.scss'
 
 async function bootstrap() {
-  // Mock 只在开发环境或显式打开时加载；生产包不再包含演示数据与演示令牌逻辑。
-  if (import.meta.env.DEV || import.meta.env.VITE_MOCK === 'true') {
+  // Mock 只在开发环境加载：生产包绝不能带上演示数据与演示管理员口令。
+  // 开发环境需要连真实后端时设置 VITE_MOCK=false 关闭。
+  if (import.meta.env.DEV && import.meta.env.VITE_MOCK !== 'false') {
     await import('./mock')
   }
   const app = createApp(App)
@@ -27,4 +28,13 @@ async function bootstrap() {
   app.mount('#app')
 }
 
-bootstrap()
+// 入口兜底：mock chunk 加载失败（chunk 404 / CSP / 弱网）会让 createApp 永不执行，
+// 浏览器只剩白屏且没有任何提示。这里保证至少给用户一个可操作提示。
+bootstrap().catch(error => {
+  console.error('[bootstrap failed]', error)
+  const root = document.getElementById('app')
+  if (root) {
+    root.innerHTML = '<div style="padding:48px;text-align:center;font-size:15px;color:#606266">'
+      + '页面加载失败，请刷新重试；若持续失败请联系管理员。</div>'
+  }
+})
