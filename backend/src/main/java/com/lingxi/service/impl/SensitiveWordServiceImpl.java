@@ -117,6 +117,25 @@ public class SensitiveWordServiceImpl implements SensitiveWordService {
         ModerationSensitiveWord patch = new ModerationSensitiveWord();
         patch.setId(id);
         patch.setEnabled(Boolean.TRUE.equals(request.getEnabled()) ? 1 : 0);
+        if (request.getWord() != null) {
+            String word = request.getWord().trim();
+            if (word.isEmpty()) {
+                throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "敏感词不能为空");
+            }
+            Long duplicated = wordMapper.selectCount(new LambdaQueryWrapper<ModerationSensitiveWord>()
+                    .eq(ModerationSensitiveWord::getWord, word)
+                    .ne(ModerationSensitiveWord::getId, id));
+            if (duplicated != null && duplicated > 0) {
+                throw new BusinessException(ResultCode.DATA_CONFLICT.getCode(), "敏感词已存在");
+            }
+            patch.setWord(word);
+        }
+        if (request.getCategory() != null) {
+            patch.setCategory(normalize(CATEGORIES, request.getCategory().trim(), "其他"));
+        }
+        if (request.getLevel() != null) {
+            patch.setLevel(normalize(LEVELS, request.getLevel().trim(), "中"));
+        }
         wordMapper.updateById(patch);
         invalidateCache();
         return toVO(wordMapper.selectById(id));
