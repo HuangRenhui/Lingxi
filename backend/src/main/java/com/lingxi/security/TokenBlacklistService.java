@@ -7,7 +7,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -116,6 +118,71 @@ public class TokenBlacklistService {
             log.error("Redis 不可用，本次跳过用户令牌失效校验", ex);
             return false;
         }
+    }
+
+    /** 令牌吊销校验结果。 */
+    public enum TokenState {
+        /** 令牌有效，或 Redis 处于降级窗口本次跳过判定。 */
+        OK,
+        /** 已注销，或签发于用户凭据变更之前。 */
+        INVALID,
+        /** Redis 不可用且无法判定，调用方应按未认证处理（fail-closed）。 */
+        UNKNOWN
+    }
+
+    /** Redis 故障后的降级窗口：窗口内跳过校验，避免一次抖动把全站在线用户同时踢下线。 */
+    private static final long BYPASS_WINDOW_MS = 5000L;
+    private volatile long bypassUntil = 0L;
+
+    /**
+     * 一次 MGET 同时校验「令牌黑名单」与「用户凭据失效时间」，把每请求两次 Redis 往返降为一次。
+     *
+     * <p>异常策略：单次异常返回 {@link TokenState#UNKNOWN} 并开启 5 秒降级窗口——触发异常的
+     * 那个请求按未认证处理（fail-closed），窗口内的后续请求直接跳过 Redis（保可用性）。
+     * 既不会因一次抖动踢掉所有在线用户，也不会在 Redis 长期故障时无限放行已注销令牌。</p>
+     */
+    public TokenState check(String token, Long userId, Date issuedAt) {
+        if (!StringUtils.hasText(token)) {
+            return TokenState.OK;
+        }
+        long now = System.currentTimeMillis();
+        if (now < bypassUntil) {
+            return TokenState.OK;
+        }
+        try {
+            List<String> keys = new ArrayList<>(2);
+            keys.add(RedisKeys.tokenBlacklist(token));
+            if (userId != null) {
+                keys.add(RedisKeys.userTokenInvalidBefore(userId));
+            }
+            List<String> values = redisTemplate.opsForValue().multiGet(keys);
+            bypassUntil = 0L;
+            if (values != null && !values.isEmpty() && values.get(0) != null) {
+                return TokenState.INVALID;
+            }
+            Long local = userId == null ? null : localInvalidBefore.get(userId);
+            if (local != null && isIssuedBefore(issuedAt, local)) {
+                return TokenState.INVALID;
+            }
+            if (userId != null && values != null && values.size() > 1
+                    && StringUtils.hasText(values.get(1))) {
+                long invalidBefore = Long.parseLong(values.get(1).trim());
+                if (isIssuedBefore(issuedAt, invalidBefore)) {
+                    return TokenState.INVALID;
+                }
+            }
+            return TokenState.OK;
+        } catch (RuntimeException ex) {
+            bypassUntil = now + BYPASS_WINDOW_MS;
+            log.error("Redis 不可用，令牌吊销校验降级 {} 秒，本次请求按未认证处理",
+                    BYPASS_WINDOW_MS / 1000, ex);
+            return TokenState.UNKNOWN;
+        }
+    }
+
+    /** 令牌签发时间是否早于失效时间点；无签发时间的令牌一律视为过期。 */
+    private boolean isIssuedBefore(Date issuedAt, long invalidBeforeSeconds) {
+        return issuedAt == null || issuedAt.getTime() / 1000L < invalidBeforeSeconds;
     }
 
     /**

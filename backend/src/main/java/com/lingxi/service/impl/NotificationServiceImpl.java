@@ -40,7 +40,7 @@ public class NotificationServiceImpl implements NotificationService {
         long current = Math.max(1, page);
         long pageSize = Math.min(Math.max(1, size), MAX_PAGE_SIZE);
         String typeFilter = StringUtils.hasText(type) ? type.trim().toUpperCase(Locale.ROOT) : null;
-        String keywordFilter = StringUtils.hasText(keyword) ? keyword.trim() : null;
+        String keywordFilter = StringUtils.hasText(keyword) ? escapeLike(keyword.trim()) : null;
         LambdaQueryWrapper<Notification> wrapper = new LambdaQueryWrapper<Notification>()
                 .eq(Notification::getUserId, SecurityUtils.getUserId())
                 .eq(unreadOnly, Notification::getReadFlag, 0)
@@ -54,6 +54,16 @@ public class NotificationServiceImpl implements NotificationService {
         Page<Notification> result = notificationMapper.selectPage(new Page<>(current, pageSize), wrapper);
         List<NotificationVO> records = result.getRecords().stream().map(this::toVO).collect(Collectors.toList());
         return PageResult.of(records, result.getTotal(), current, pageSize);
+    }
+
+    /**
+     * 转义 LIKE 通配符：否则用户输入一个 {@code %} 就会退化成全表扫描，
+     * 在通知表这类大表上是很廉价的慢查询入口（订单、产物等模块已有同样处理）。
+     */
+    private String escapeLike(String keyword) {
+        return keyword.replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
     }
 
     @Override

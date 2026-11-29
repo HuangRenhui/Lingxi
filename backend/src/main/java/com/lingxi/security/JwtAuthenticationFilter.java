@@ -82,13 +82,19 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             String token = header.substring(PREFIX.length());
             try {
                 Claims claims = jwtTokenProvider.parseToken(token);
-                // 已注销的 Token 视作未认证；Redis 异常时黑名单服务返回 false，保证请求可继续。
+                // 黑名单与凭据失效时间用一次 MGET 判定，避免每请求两次 Redis 往返；
+                // Redis 异常时按 UNKNOWN 处理（fail-closed），但服务内部有 5 秒降级窗口，
+                // 不会因一次抖动把全站在线用户同时踢下线。
                 Long userId = Long.valueOf(claims.getSubject());
-                if (tokenBlacklistService.isBlacklisted(token)) {
+                TokenBlacklistService.TokenState tokenState =
+                        tokenBlacklistService.check(token, userId, claims.getIssuedAt());
+                if (tokenState == TokenBlacklistService.TokenState.INVALID) {
+                    // 已注销，或改密/禁用/删除前签发的令牌：一律视作未认证
+                    log.warn("JWT rejected: revoked or issued before credential invalidation, user {}", userId);
                     SecurityContextHolder.clearContext();
-                } else if (tokenBlacklistService.isIssuedBeforeInvalidation(userId, claims.getIssuedAt())) {
-                    // 改密/禁用/删除后，变更前签发的令牌一律失效，避免旧凭证继续使用
-                    log.warn("JWT rejected: issued before credential invalidation, user {}", userId);
+                } else if (tokenState == TokenBlacklistService.TokenState.UNKNOWN) {
+                    // Redis 不可用且不在降级窗口内：拒绝请求，避免放行可能已注销的令牌
+                    log.warn("JWT rejected: token state unknown (Redis unavailable), user {}", userId);
                     SecurityContextHolder.clearContext();
                 } else {
                     authenticate(claims, request);

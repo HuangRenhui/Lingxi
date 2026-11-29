@@ -1,6 +1,7 @@
 package com.lingxi.controller;
 
 import com.lingxi.common.Result;
+import com.lingxi.common.ResultCode;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -59,9 +60,14 @@ public class HealthController {
         data.put("database", dbUp ? "UP" : "DOWN");
         data.put("redis", redisUp ? "UP" : "DOWN");
         data.put("time", LocalDateTime.now());
-        // 依赖不可用时返回 503，供 Docker/K8s 正确摘除实例
-        return up
-                ? ResponseEntity.ok(Result.success(data))
-                : ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Result.success(data));
+        if (up) {
+            return ResponseEntity.ok(Result.success(data));
+        }
+        // 依赖不可用时返回 503，供 Docker/K8s 正确摘除实例。
+        // body 的 code 必须与 HTTP 状态一致：若仍返回 code=200/success=true，
+        // 前端拦截器会把「服务不可用」当成成功。
+        Result<Map<String, Object>> body = Result.error(ResultCode.INTERNAL_ERROR.getCode(), "依赖不可用");
+        body.setData(data);
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(body);
     }
 }
