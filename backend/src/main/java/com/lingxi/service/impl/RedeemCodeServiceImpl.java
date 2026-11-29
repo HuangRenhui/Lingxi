@@ -21,6 +21,7 @@ import org.springframework.util.StringUtils;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
@@ -78,11 +79,24 @@ public class RedeemCodeServiceImpl implements RedeemCodeService {
     public List<RedeemCodeVO> batchCreate(RedeemCodeBatchRequest request) {
         requireAdmin();
         String prefix = StringUtils.hasText(request.getPrefix()) ? request.getPrefix().trim() : "LX";
-        List<RedeemCodeVO> created = new ArrayList<>();
+        List<Long> ids = new ArrayList<>(request.getCount());
         for (int i = 0; i < request.getCount(); i++) {
             RedeemCode redeemCode = buildCode(generateUniqueCode(prefix), request.getAmount(), request.getExpiresAt());
             redeemCodeMapper.insert(redeemCode);
-            created.add(toVO(redeemCodeMapper.selectById(redeemCode.getId())));
+            ids.add(redeemCode.getId());
+        }
+        if (ids.isEmpty()) {
+            return new ArrayList<>();
+        }
+        // 一次性批量回查，避免「200 条生成 = 200 次 insert + 200 次 selectById」
+        Map<Long, RedeemCode> byId = redeemCodeMapper.selectBatchIds(ids).stream()
+                .collect(Collectors.toMap(RedeemCode::getId, code -> code));
+        List<RedeemCodeVO> created = new ArrayList<>(ids.size());
+        for (Long id : ids) {
+            RedeemCode code = byId.get(id);
+            if (code != null) {
+                created.add(toVO(code));
+            }
         }
         return created;
     }

@@ -19,6 +19,9 @@ public final class RedisKeys {
     /** 用户令牌失效时间点（秒）：改密/禁用/删除后，早于该时间签发的令牌一律失效。 */
     public static final String USER_TOKEN_INVALID_BEFORE = PREFIX + "auth:user:token-invalid-before:";
 
+    /** 支付回调 nonce 去重（key 形如 pay:callback:nonce:{nonce}）。 */
+    public static final String PAY_CALLBACK_NONCE = PREFIX + "pay:callback:nonce:";
+
     /** 任务运行分布式锁（预留：B7 防止同一任务并发运行）。 */
     public static final String TASK_LOCK = PREFIX + "agent:task:lock:";
 
@@ -42,6 +45,10 @@ public final class RedisKeys {
 
     public static String userTokenInvalidBefore(Long userId) {
         return USER_TOKEN_INVALID_BEFORE + userId;
+    }
+
+    public static String payCallbackNonce(String nonce) {
+        return PAY_CALLBACK_NONCE + nonce;
     }
 
     public static String taskLock(Long taskId) {
