@@ -22,3 +22,13 @@ export function deleteDevices(ids) {
 export function deleteDevice(id) {
   return request.delete(`/devices/${id}`)
 }
+
+/** 为设备签发 10 分钟有效的 WebSocket 配对令牌 */
+export function issuePairToken(deviceId) {
+  return request.post(`/device-pair/${deviceId}/token`)
+}
+
+/** 向在线设备下发文本任务 */
+export function dispatchDeviceTask(deviceId, message) {
+  return request.post(`/device-pair/${deviceId}/dispatch`, { message })
+}

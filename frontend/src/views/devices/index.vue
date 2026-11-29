@@ -14,6 +14,11 @@
       <StatCard label="沙箱模式" :value="sandboxCount" icon="Lock" hint="不读取 Cookie 与登录态" />
     </section>
 
+    <el-alert v-if="loadFailed" style="margin-bottom: 16px" type="error" :closable="false" show-icon
+              title="设备列表加载失败，当前显示的是上一次的数据">
+      <el-button link type="primary" @click="loadDeviceList">重新加载</el-button>
+    </el-alert>
+
     <section v-if="devices.length" class="panel table-panel">
       <div class="table-head">
         <h3>设备列表</h3>
@@ -67,7 +72,7 @@
         <h3>配对说明</h3>
       </div>
       <ul class="note-list">
-        <li>配对码一次性有效，10 分钟内未提交设备身份自动失效。</li>
+        <li>配对令牌一次性有效，10 分钟内未建立 WebSocket 连接自动失效。</li>
         <li>本机通道只执行你明确授权的任务，不会浏览其他页面。</li>
         <li>关闭浏览器或扩展后设备会变为离线，任务将跳过本轮。</li>
       </ul>
@@ -79,7 +84,7 @@
         <span>配对仅信任这台本地浏览器设备，不会批准任何浏览器操作，也不会把 Cookie 或登录态上传到云端。</span>
       </div>
 
-      <p class="pair-hint">打开灵犀浏览器扩展并输入此一次性配对码。扩展提交设备身份前请保持此窗口打开。</p>
+      <p class="pair-hint">在灵犀浏览器扩展中粘贴此令牌并建立连接；令牌 10 分钟内有效。</p>
 
       <div class="code-row">
         <code>{{ code }}</code>
@@ -88,35 +93,40 @@
           复制
         </el-button>
       </div>
-      <div class="countdown">配对码将在 {{ seconds }} 秒后过期</div>
+      <div class="countdown">令牌将在 {{ seconds }} 秒后过期</div>
 
       <div class="waiting">
         <el-icon class="spin"><Loading /></el-icon>
-        正在等待浏览器扩展提交设备身份…
+        正在等待浏览器扩展建立 WebSocket 连接…
       </div>
 
       <template #footer>
         <el-button @click="pairingVisible = false">取消</el-button>
-        <el-button type="primary" @click="confirmPairing">已在扩展中输入，完成配对</el-button>
+        <el-button @click="testConnection">测试连接</el-button>
+        <el-button type="primary" @click="confirmPairing">完成</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { readJson, writeJson } from '@/utils/storage'
 import dayjs from 'dayjs'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import TablePager from '@/components/TablePager.vue'
+import { createDevice, deleteDevice, issuePairToken, listDevices } from '@/api/device'
+import { connectDeviceSocket, describeSocketClose } from '@/utils/deviceSocket'
 import { runningTasks } from '@/mock/account'
 
-const STORAGE_KEY = 'lingxi-browser-devices'
-
-const devices = ref(loadDevices())
+const devices = ref([])
+/** 设备列表最近一次加载是否失败：用于区分「加载失败」与「确实没有设备」 */
+const loadFailed = ref(false)
+/** 连接测试用的 socket 与超时句柄，需在页面卸载时统一回收 */
+let testSocket = null
+let testTimer = null
 const page = ref(1)
 const pageSize = 10
 const pairingVisible = ref(false)
@@ -131,50 +141,58 @@ const onlineCount = computed(() => devices.value.filter(item => item.status === 
 const localTaskCount = computed(() => runningTasks.filter(item => item.location === '本机').length)
 const sandboxCount = computed(() => devices.value.filter(item => item.sandbox).length)
 
-function loadDevices() {
-  const cached = readJson(STORAGE_KEY, null)
-  if (Array.isArray(cached)) return cached
-  const seed = [
-    {
-      id: 'bd-1',
-      name: 'Windows · Chrome',
-      os: 'Windows 11',
-      browser: 'Chrome 141',
-      status: 'ONLINE',
-      sandbox: true,
-      lastActiveAt: dayjs().subtract(2, 'minute').format('YYYY-MM-DD HH:mm'),
-      pairedAt: dayjs().subtract(9, 'day').format('YYYY-MM-DD HH:mm')
-    }
-  ]
-  writeJson(STORAGE_KEY, seed)
-  return seed
-}
-
-function saveDevices() {
-  if (!writeJson(STORAGE_KEY, devices.value)) {
-    ElMessage.warning('本地存储不可用，设备状态仅保留到刷新前')
+function normalizeDevice(item) {
+  const last = item.lastActiveAt ? dayjs(item.lastActiveAt) : null
+  return {
+    ...item,
+    name: item.name || '未命名设备',
+    os: item.os || '未知系统',
+    browser: item.browser || '未知浏览器',
+    status: last && dayjs().diff(last, 'minute') <= 5 ? 'ONLINE' : 'OFFLINE',
+    sandbox: false,
+    lastActiveAt: last ? last.format('YYYY-MM-DD HH:mm') : '—',
+    pairedAt: item.pairedAt ? dayjs(item.pairedAt).format('YYYY-MM-DD HH:mm') : '—'
   }
 }
 
-function randomCode() {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-  const build = count =>
-    Array.from({ length: count }, () => chars[Math.floor(Math.random() * chars.length)]).join('')
-  return `${build(4)}-${build(4)}`
+async function loadDeviceList() {
+  try {
+    const result = await listDevices({ page: 1, size: 100 })
+    const rows = result?.list || result || []
+    devices.value = Array.isArray(rows) ? rows.map(normalizeDevice) : []
+    loadFailed.value = false
+  } catch (error) {
+    // 保留上一次的数据：网络抖动不该表现为「设备全部消失」。
+    // 失败提示由请求层统一弹出，这里只负责让页面能区分「加载失败」与「确实没有设备」。
+    loadFailed.value = true
+  }
 }
 
-function openPairing() {
-  if (!import.meta.env.DEV) {
-    ElMessage.info('浏览器设备配对暂未接入后端')
-    return
+async function openPairing() {
+  try {
+    const ua = navigator.userAgent || ''
+    const browser = ua.includes('Edg') ? 'Edge' : ua.includes('Firefox') ? 'Firefox' : 'Chrome'
+    const created = await createDevice({
+      name: `浏览器 · ${browser}`,
+      os: navigator.platform || '未知系统',
+      browser: ua.slice(0, 120),
+      ip: '',
+      location: ''
+    })
+    const token = await issuePairToken(created.id)
+    code.value = token.token
+    seconds.value = Number(token.expiresIn) || 600
+    pairingVisible.value = true
+    await loadDeviceList()
+    // 重复生成配对码时先清理旧定时器，否则旧 interval 泄漏、倒计时被双倍递减
+    stopCountdown()
+    timer = window.setInterval(() => {
+      seconds.value = Math.max(0, seconds.value - 1)
+      if (seconds.value === 0) stopCountdown()
+    }, 1000)
+  } catch (error) {
+    ElMessage.error('创建配对令牌失败，请稍后重试')
   }
-  code.value = randomCode()
-  seconds.value = 600
-  pairingVisible.value = true
-  timer = window.setInterval(() => {
-    seconds.value = Math.max(0, seconds.value - 1)
-    if (seconds.value === 0) stopCountdown()
-  }, 1000)
 }
 
 function stopCountdown() {
@@ -187,62 +205,70 @@ function stopCountdown() {
 async function copyCode() {
   try {
     await navigator.clipboard.writeText(code.value)
-    ElMessage.success('配对码已复制')
+    ElMessage.success('配对令牌已复制')
   } catch (error) {
-    ElMessage.warning('当前环境不支持剪贴板，请手动输入配对码')
+    ElMessage.warning('当前环境不支持剪贴板，请手动复制令牌')
   }
 }
 
-function confirmPairing() {
-  if (!import.meta.env.DEV) {
-    ElMessage.info('浏览器设备配对暂未接入后端')
-    pairingVisible.value = false
-    stopCountdown()
-    return
+function closeTestSocket() {
+  if (testTimer) {
+    window.clearTimeout(testTimer)
+    testTimer = null
   }
-  const exists = devices.value.some(item => item.name === 'Windows · Chrome')
-  if (exists) {
-    const target = devices.value.find(item => item.name === 'Windows · Chrome')
-    target.status = 'ONLINE'
-    target.sandbox = true
-    target.lastActiveAt = dayjs().format('YYYY-MM-DD HH:mm')
-  } else {
-    devices.value = [
-      {
-        id: `bd-${Date.now()}`,
-        name: 'Windows · Chrome',
-        os: 'Windows 11',
-        browser: 'Chrome 141',
-        status: 'ONLINE',
-        sandbox: true,
-        lastActiveAt: dayjs().format('YYYY-MM-DD HH:mm'),
-        pairedAt: dayjs().format('YYYY-MM-DD HH:mm')
-      },
-      ...devices.value
-    ]
+  if (testSocket) {
+    try {
+      testSocket.close()
+    } catch (error) {
+      // 连接可能已关闭，忽略
+    }
+    testSocket = null
   }
-  saveDevices()
+}
+
+function testConnection() {
+  if (!code.value) return
+  // 重复点击时先回收上一条连接，避免并发握手与定时器叠加
+  closeTestSocket()
+  const socket = connectDeviceSocket(code.value)
+  testSocket = socket
+  socket.onopen = () => ElMessage.success('WebSocket 连接成功')
+  socket.onerror = () => ElMessage.error('WebSocket 连接失败，请检查后端是否已启动')
+  socket.onclose = event => {
+    const reason = describeSocketClose(event)
+    // 正常关闭不提示；一次性令牌被拒（1008）会明确告知需要重新生成
+    if (reason) ElMessage.warning(reason)
+    if (testSocket === socket) testSocket = null
+  }
+  testTimer = window.setTimeout(closeTestSocket, 5000)
+}
+
+async function confirmPairing() {
   pairingVisible.value = false
   stopCountdown()
-  ElMessage.success('设备配对成功，本机任务可以开始执行')
+  await loadDeviceList()
+  ElMessage.success('设备已登记，等待浏览器扩展携带令牌连接')
 }
 
-function renew(row) {
-  if (!import.meta.env.DEV) {
-    ElMessage.info('设备状态刷新暂未接入后端')
-    return
+async function renew(row) {
+  try {
+    const token = await issuePairToken(row.id)
+    code.value = token.token
+    seconds.value = Number(token.expiresIn) || 600
+    pairingVisible.value = true
+    // 同上：先停掉上一轮倒计时，避免多实例同时递减
+    stopCountdown()
+    timer = window.setInterval(() => {
+      seconds.value = Math.max(0, seconds.value - 1)
+      if (seconds.value === 0) stopCountdown()
+    }, 1000)
+    ElMessage.success('已生成新的配对令牌')
+  } catch (error) {
+    // 请求层已统一提示错误
   }
-  row.lastActiveAt = dayjs().format('YYYY-MM-DD HH:mm')
-  row.status = 'ONLINE'
-  saveDevices()
-  ElMessage.success(`已刷新 ${row.name} 的配对状态`)
 }
 
 async function unbind(row) {
-  if (!import.meta.env.DEV) {
-    ElMessage.info('设备解绑暂未接入后端')
-    return
-  }
   try {
     await ElMessageBox.confirm(`解除绑定后 ${row.name} 将无法执行本机任务，确认继续？`, '解除绑定', {
       type: 'warning',
@@ -251,12 +277,20 @@ async function unbind(row) {
   } catch (error) {
     return
   }
-  devices.value = devices.value.filter(item => item.id !== row.id)
-  saveDevices()
-  ElMessage.success('已解除绑定')
+  try {
+    await deleteDevice(row.id)
+    await loadDeviceList()
+    ElMessage.success('已解除绑定')
+  } catch (error) {
+    // 请求层已统一提示错误
+  }
 }
 
-onBeforeUnmount(stopCountdown)
+onMounted(loadDeviceList)
+onBeforeUnmount(() => {
+  stopCountdown()
+  closeTestSocket()
+})
 </script>
 
 <style scoped>
