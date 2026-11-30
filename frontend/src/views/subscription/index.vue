@@ -7,24 +7,13 @@
       </el-button>
     </PageHeader>
 
-    <el-alert
-      v-if="!isDev"
-      class="demo-note"
-      style="margin-bottom: 16px"
-      type="info"
-      :closable="false"
-      show-icon
-      title="当前展示的是演示套餐数据"
-      description="真实订阅与套餐变更接口尚未接入；订阅、续费等写操作在生产环境已禁用。"
-    />
-
     <section class="current-grid">
       <article class="panel current-card">
         <div class="current-top">
           <div>
             <span class="eyebrow">当前套餐</span>
             <h2>{{ currentPlan.name }}</h2>
-            <p>{{ cycleLabel(currentPlan.cycle) }} · {{ currentPlan.expiresAt }} 到期</p>
+            <p>{{ cycleLabel(subscription.cycle) }} · {{ subscription.expiresAt || '—' }} 到期</p>
           </div>
           <el-tag :type="daysLeft > 7 ? 'success' : 'warning'" effect="plain" round>
             剩余 {{ daysLeft }} 天
@@ -155,20 +144,27 @@ import dayjs from 'dayjs'
 import PageHeader from '@/components/PageHeader.vue'
 import TablePager from '@/components/TablePager.vue'
 import {
-  appendOrder,
-  appendPlanHistory,
-  loadPlanHistory,
-  loadSubscription,
-  saveSubscription
-} from '@/mock/account'
-import { chargeCredits, loadPlans, refundCredits } from '@/mock/platform'
+  getCurrentSubscription,
+  listPlans as listPlanApi,
+  listSubscriptionHistory,
+  subscribe as subscribeApi,
+  updateCurrentSubscription
+} from '@/api/subscription'
 
 const router = useRouter()
-const isDev = import.meta.env.DEV
-const subscription = ref(loadSubscription())
-const history = ref(loadPlanHistory())
-const plans = ref(loadPlans())
-const cycle = ref(subscription.value.cycle || 'monthly')
+const subscription = ref({
+  planKey: '',
+  planName: '未订阅',
+  cycle: 'monthly',
+  status: 'INACTIVE',
+  autoRenew: false,
+  expiresAt: '',
+  creditsPerMonth: 0,
+  creditsUsed: 0
+})
+const history = ref([])
+const plans = ref([])
+const cycle = ref('monthly')
 const page = ref(1)
 const pageSize = 10
 
@@ -177,9 +173,13 @@ const paged = computed(() =>
 )
 
 const currentPlan = computed(
-  () => plans.value.find(plan => plan.key === subscription.value.planKey) || plans.value[0]
+  () => plans.value.find(plan => plan.key === subscription.value.planKey)
+    || { key: '', name: subscription.value.planName || '未订阅', monthly: 0, yearly: 0, credits: 0, features: [] }
 )
-const daysLeft = computed(() => Math.max(0, dayjs(subscription.value.expiresAt).diff(dayjs(), 'day')))
+const daysLeft = computed(() => {
+  if (!subscription.value.expiresAt) return 0
+  return Math.max(0, dayjs(subscription.value.expiresAt).diff(dayjs(), 'day'))
+})
 const creditPercent = computed(() =>
   Math.min(100, Math.round((subscription.value.creditsUsed / (subscription.value.creditsPerMonth || 1)) * 100))
 )
@@ -188,65 +188,96 @@ const creditsLeft = computed(() =>
 )
 
 function cycleLabel(value) {
-  return value === 'yearly' ? '年付' : '月付'
+  return String(value).toLowerCase() === 'yearly' ? '年付' : '月付'
 }
 
 function priceOf(plan) {
   return cycle.value === 'yearly' ? plan.yearly : plan.monthly
 }
 
-function persist() {
-  saveSubscription(subscription.value)
+function normalizePlan(plan) {
+  return {
+    key: plan.planKey,
+    name: plan.name,
+    monthly: Number(plan.monthlyPrice) || 0,
+    yearly: Number(plan.yearlyPrice) || 0,
+    credits: Number(plan.creditsPerMonth) || 0,
+    tag: plan.tag || '',
+    features: Array.isArray(plan.features) ? plan.features : []
+  }
 }
 
-/**
- * 扣减订阅费用。余额不足时弹确认框引导充值（与后端 8802 的业务语义一致）。
- *
- * @returns 扣费成功返回扣费结果对象（免费套餐返回 true），失败返回 false
- */
-async function payForSubscription(price, purpose) {
-  if (!price || price <= 0) return true
+function normalizeSubscription(item) {
+  if (!item) {
+    return {
+      planKey: '',
+      planName: '未订阅',
+      cycle: 'monthly',
+      status: 'INACTIVE',
+      autoRenew: false,
+      expiresAt: '',
+      creditsPerMonth: 0,
+      creditsUsed: 0
+    }
+  }
+  return {
+    planKey: item.planKey || '',
+    planName: item.planName || '',
+    cycle: String(item.cycle || 'MONTHLY').toLowerCase(),
+    status: item.status || 'ACTIVE',
+    autoRenew: Number(item.autoRenew) === 1,
+    expiresAt: item.expiresAt ? dayjs(item.expiresAt).format('YYYY-MM-DD') : '',
+    creditsPerMonth: Number(item.creditsPerMonth) || 0,
+    creditsUsed: Number(item.creditsUsed) || 0
+  }
+}
 
-  const charge = chargeCredits({
-    amount: price,
-    service: '订阅',
-    operation: 'subscription/subscribe',
-    model: purpose
-  })
-  if (charge.ok) return charge
-
-  const balance = Number(charge.balance) || 0
+async function loadAll() {
   try {
-    await ElMessageBox.confirm(
-      `当前积分余额 ${balance.toFixed(2)}，本次需要 ${price.toFixed(2)}，还差 ${(price - balance).toFixed(2)}。是否前往充值？`,
-      '积分余额不足',
-      { confirmButtonText: '去充值', cancelButtonText: '稍后再说', type: 'warning' }
-    )
-    router.push('/console/wallet?recharge=1')
+    const [planList, current, historyList] = await Promise.all([
+      listPlanApi(),
+      getCurrentSubscription(),
+      listSubscriptionHistory({ page: 1, size: 100 })
+    ])
+    plans.value = Array.isArray(planList) ? planList.map(normalizePlan) : []
+    subscription.value = normalizeSubscription(current)
+    if (subscription.value.cycle) {
+      cycle.value = subscription.value.cycle
+    }
+    history.value = Array.isArray(historyList)
+      ? historyList.map(item => ({
+          id: item.id,
+          createdAt: item.createdAt ? dayjs(item.createdAt).format('YYYY-MM-DD HH:mm') : '—',
+          planName: item.planName || '—',
+          cycle: cycleLabel(item.cycle),
+          amount: 0,
+          operator: '本人',
+          status: item.status === 'ACTIVE' ? '生效中' : item.status || '—'
+        }))
+      : []
   } catch (error) {
-    // 用户选择稍后再说：保持当前套餐不变
+    plans.value = []
+    history.value = []
   }
-  return false
 }
 
-function toggleAutoRenew(value) {
-  if (!import.meta.env.DEV) {
+async function toggleAutoRenew(value) {
+  try {
+    await updateCurrentSubscription({ autoRenew: value ? 1 : 0 })
+    subscription.value.autoRenew = value
+    ElMessage.success(value ? '已开启自动续费' : '已关闭自动续费')
+  } catch (error) {
     subscription.value.autoRenew = !value
-    ElMessage.info('订阅管理暂未接入后端')
-    return
   }
-  subscription.value.autoRenew = value
-  persist()
-  ElMessage.success(value ? '已开启自动续费' : '已关闭自动续费')
 }
 
 async function renew() {
-  if (!import.meta.env.DEV) {
-    ElMessage.info('订阅续费暂未接入后端')
+  const plan = currentPlan.value
+  if (!plan.key) {
+    ElMessage.warning('当前没有可续费的套餐')
     return
   }
-  const plan = currentPlan.value
-  const price = plan[cycle.value] || plan.monthly
+  const price = priceOf(plan)
   try {
     await ElMessageBox.confirm(
       `确认续费「${plan.name}」${cycleLabel(cycle.value)}，将从积分余额扣除 ${price} 积分？`,
@@ -254,54 +285,23 @@ async function renew() {
       { confirmButtonText: '确认续费', cancelButtonText: '取消' }
     )
   } catch (error) {
-    // 用户取消，不做任何变更
     return
   }
-
-  // 先扣费：余额不足时直接引导充值，不会出现「先延期再欠费」
-  const charged = await payForSubscription(price, `${plan.name}续费`)
-  if (!charged) return
-
   try {
-    // 订单先落盘再更新订阅：中途失败不会出现「有效期已延长但没有订单」
-    if (price > 0) {
-      appendOrder({
-        id: `LX${dayjs().format('YYYYMMDDHHmmss')}${Math.floor(Math.random() * 900 + 100)}`,
-        amount: price,
-        description: `${plan.name}订阅续费 · ${cycleLabel(cycle.value)}`,
-        status: 'paid',
-        payMethod: '积分',
-        createdAt: dayjs().format('YYYY-MM-DD HH:mm')
-      })
-    }
-    const unit = cycle.value === 'yearly' ? 'year' : 'month'
-    subscription.value.expiresAt = dayjs(subscription.value.expiresAt)
-      .add(1, unit)
-      .format('YYYY-MM-DD')
-    subscription.value.cycle = cycle.value
-    persist()
+    await subscribeApi({
+      planKey: plan.key,
+      cycle: cycle.value === 'yearly' ? 'YEARLY' : 'MONTHLY',
+      renew: true
+    })
+    await loadAll()
     ElMessage.success('续费成功，有效期已延长')
   } catch (error) {
-    // 落库失败必须把刚扣的积分退回，否则账实不符；按扣费分摊原路退回
-    if (price > 0) {
-      refundCredits({
-        amount: price,
-        service: '订阅',
-        model: plan.name,
-        reason: '续费落库失败自动退款',
-        allocations: charged.allocations || null
-      })
-    }
-    ElMessage.error('续费失败，积分已退回')
+    // 请求层已统一提示错误；余额不足由 8802 统一引导充值
   }
 }
 
 async function choosePlan(plan) {
-  if (!import.meta.env.DEV) {
-    ElMessage.info('套餐切换暂未接入后端')
-    return
-  }
-  const price = plan[cycle.value] || plan.monthly
+  const price = priceOf(plan)
   try {
     await ElMessageBox.confirm(
       `确认切换到「${plan.name}」${cycleLabel(cycle.value)}${price ? `，将从积分余额扣除 ${price} 积分` : '（免费）'}？`,
@@ -311,57 +311,19 @@ async function choosePlan(plan) {
   } catch (error) {
     return
   }
-
-  // 切换/开通前先扣费，余额不足时引导充值（免费套餐不扣）
-  const charged = await payForSubscription(price, plan.name)
-  if (!charged) return
-
   try {
-    if (price > 0) {
-      appendOrder({
-        id: `LX${dayjs().format('YYYYMMDDHHmmss')}${Math.floor(Math.random() * 900 + 100)}`,
-        amount: price,
-        description: `${plan.name}订阅 · ${cycleLabel(cycle.value)}`,
-        status: 'paid',
-        payMethod: '积分',
-        createdAt: dayjs().format('YYYY-MM-DD HH:mm')
-      })
-    }
-    appendPlanHistory({
-      id: `ph-${Date.now()}`,
-      planName: plan.name,
-      cycle: cycleLabel(cycle.value),
-      amount: price,
-      operator: '本人',
-      status: '已完成',
-      createdAt: dayjs().format('YYYY-MM-DD HH:mm')
+    await subscribeApi({
+      planKey: plan.key,
+      cycle: cycle.value === 'yearly' ? 'YEARLY' : 'MONTHLY'
     })
-    subscription.value.planKey = plan.key
-    subscription.value.cycle = cycle.value
-    subscription.value.status = 'ACTIVE'
-    subscription.value.creditsPerMonth = plan.credits
-    subscription.value.creditsUsed = 0
-    subscription.value.startedAt = dayjs().format('YYYY-MM-DD HH:mm')
-    subscription.value.expiresAt = dayjs()
-      .add(1, cycle.value === 'yearly' ? 'year' : 'month')
-      .format('YYYY-MM-DD')
-    persist()
-    history.value = loadPlanHistory()
+    await loadAll()
     ElMessage.success(`已切换到${plan.name}`)
   } catch (error) {
-    // 扣费已发生但订阅未落盘：必须退回，否则用户白扣；按扣费分摊原路退回
-    if (price > 0) {
-      refundCredits({
-        amount: price,
-        service: '订阅',
-        model: plan.name,
-        reason: '套餐切换落库失败自动退款',
-        allocations: charged.allocations || null
-      })
-    }
-    ElMessage.error('切换套餐失败，积分已退回')
+    // 请求层已统一提示错误
   }
 }
+
+onMounted(loadAll)
 </script>
 
 <style scoped>

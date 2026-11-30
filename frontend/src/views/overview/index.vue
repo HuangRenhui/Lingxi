@@ -11,7 +11,7 @@
       <StatCard label="积分余额" :value="wallet.balance.toFixed(2)" icon="Coin" :hint="`冻结 ${wallet.frozen.toFixed(2)} 积分`" />
       <StatCard label="本月消费" :value="monthSpent.toFixed(2)" unit="积分" icon="DataLine" :hint="`累计消耗 ${wallet.totalSpent.toFixed(2)} 积分`" />
       <StatCard label="运行中任务" :value="runningCount" icon="Timer" :hint="`共 ${runningTasks.length} 个定时任务`" />
-      <StatCard :label="`当前${planName}`" :value="daysLeft" unit="天" icon="Medal" :hint="`额度 ${subscription.creditsUsed} / ${subscription.creditsPerMonth}`" />
+      <StatCard :label="`当前${planName}`" :value="daysLeft" unit="天" icon="Medal" :hint="`额度 ${subscription?.creditsUsed ?? 0} / ${subscription?.creditsPerMonth ?? 0}`" />
     </section>
 
     <section class="quick-grid">
@@ -113,7 +113,7 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import dayjs from 'dayjs'
 import PageHeader from '@/components/PageHeader.vue'
@@ -121,25 +121,46 @@ import StatCard from '@/components/StatCard.vue'
 import UsageTrend from '@/components/UsageTrend.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import TablePager from '@/components/TablePager.vue'
-import {
-  loadNotifications,
-  loadSubscription,
-  loadWallet,
-  loadWalletLogs,
-  recentUsages,
-  runningTasks,
-  usagePoints
-} from '@/mock/account'
-import { loadPlans } from '@/mock/platform'
+import { getWallet, listWalletTransactions } from '@/api/wallet'
+import { getCurrentSubscription } from '@/api/subscription'
+import { listNotifications } from '@/api/notification'
+import { recentUsages, runningTasks, usagePoints } from '@/mock/account'
 import { classOf } from '@/utils/text'
 
 const router = useRouter()
-const wallet = ref(loadWallet())
-const subscription = ref(loadSubscription())
-const walletLogs = ref(loadWalletLogs())
-const notifications = ref(loadNotifications())
+const wallet = ref({ balance: 0, frozen: 0, totalRecharge: 0, totalSpent: 0 })
+const subscription = ref(null)
+const walletLogs = ref([])
+const notifications = ref([])
 const page = ref(1)
 const pageSize = 10
+
+const TYPE_LABELS = { RECHARGE: '充值', CONSUME: '消费', REWARD: '奖励', REFUND: '退款' }
+
+onMounted(async () => {
+  try {
+    const [account, current, noticePage, transactions] = await Promise.all([
+      getWallet(),
+      getCurrentSubscription(),
+      listNotifications({ page: 1, size: 50 }),
+      listWalletTransactions({ page: 1, size: 100 })
+    ])
+    wallet.value = account || wallet.value
+    subscription.value = current || null
+    notifications.value = (noticePage?.list || []).map(item => ({
+      ...item,
+      read: Number(item.readFlag ?? item.read) === 1
+    }))
+    walletLogs.value = (transactions || []).map(item => ({
+      ...item,
+      type: TYPE_LABELS[item.type] || item.type,
+      amount: Number(item.amount) || 0,
+      createdAt: item.createdAt ? dayjs(item.createdAt).format('YYYY-MM-DD HH:mm') : ''
+    }))
+  } catch (error) {
+    // 请求层已统一提示错误，保留空态
+  }
+})
 
 const paged = computed(() =>
   recentUsages.slice((page.value - 1) * pageSize, page.value * pageSize)
@@ -164,10 +185,11 @@ const monthSpent = computed(() => {
 })
 
 const runningCount = computed(() => runningTasks.filter(task => task.status === 'RUNNING').length)
-const planName = computed(
-  () => loadPlans().find(plan => plan.key === subscription.value.planKey)?.name || '套餐'
-)
-const daysLeft = computed(() => Math.max(0, dayjs(subscription.value.expiresAt).diff(dayjs(), 'day')))
+const planName = computed(() => subscription.value?.planName || '套餐')
+const daysLeft = computed(() => {
+  if (!subscription.value?.expiresAt) return 0
+  return Math.max(0, dayjs(subscription.value.expiresAt).diff(dayjs(), 'day'))
+})
 const unread = computed(() => notifications.value.filter(item => !item.read))
 
 function statusLabel(status) {

@@ -22,6 +22,11 @@
           </el-input>
         </div>
 
+        <el-alert v-if="loadFailed" style="margin-bottom: 12px" type="error" :closable="false" show-icon
+                  title="通知加载失败，当前显示的是上一次的数据">
+          <el-button link type="primary" @click="reload">重新加载</el-button>
+        </el-alert>
+
         <ul v-if="notifications.length" class="notice-list">
           <li
             v-for="item in notifications"
@@ -105,6 +110,8 @@ const DEFAULT_PREFS = { task: true, billing: true, system: true, marketing: fals
 
 const notifications = ref([])
 const loading = ref(false)
+/** 最近一次加载是否失败：用于区分「加载失败」与「确实没有通知」 */
+const loadFailed = ref(false)
 const tab = ref('all')
 const keyword = ref('')
 const page = ref(1)
@@ -140,9 +147,11 @@ async function reload() {
     })
     notifications.value = (result?.list || []).map(normalizeNotification)
     total.value = Number(result?.total || 0)
+    loadFailed.value = false
   } catch (error) {
-    notifications.value = []
-    total.value = 0
+    // 保留上一次的数据，避免网络抖动表现为「通知全部消失」；
+    // 失败提示由请求层统一弹出，这里只负责区分失败态与空态。
+    loadFailed.value = true
   } finally {
     loading.value = false
   }

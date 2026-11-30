@@ -152,12 +152,9 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { createSkill as createSkillApi, deleteSkill, listSkills, updateSkill } from '@/api/skill'
-import { readJson, writeJson } from '@/utils/storage'
 import { matchKeyword } from '@/utils/text'
 import { fetchAllPages } from '@/utils/pagination'
 import PageHeader from '@/components/PageHeader.vue'
-
-const STORAGE_KEY = 'lingxi-skills'
 
 const catalog = [
   {
@@ -234,8 +231,7 @@ const catalog = [
   }
 ]
 
-const skills = ref(loadDemoSkills())
-const demoMode = ref(false)
+const skills = ref([])
 const currentKey = ref('')
 const keyword = ref('')
 const browseVisible = ref(false)
@@ -287,38 +283,13 @@ function statusText(item) {
   return item.status === 0 ? '已停用' : '已启用'
 }
 
-function loadDemoSkills() {
-  const cached = readJson(STORAGE_KEY, [])
-  return Array.isArray(cached) ? cached : []
-}
-
-function persistDemo() {
-  if (!writeJson(STORAGE_KEY, skills.value)) {
-    ElMessage.warning('本地存储不可用，本次改动仅保留到刷新前')
-  }
-}
-
 async function loadSkills() {
+  skills.value = []
   try {
     const result = await fetchAllPages(params => listSkills(params))
-    if (!result) {
-      demoMode.value = false
-      skills.value = []
-      if (import.meta.env.DEV) {
-        demoMode.value = true
-        skills.value = loadDemoSkills()
-      }
-    } else {
-      demoMode.value = false
-      skills.value = result.list
-    }
+    skills.value = result ? result.list : []
   } catch (error) {
-    demoMode.value = false
     skills.value = []
-    if (import.meta.env.DEV) {
-      demoMode.value = true
-      skills.value = loadDemoSkills()
-    }
   }
   if (!skills.value.some(item => skillKey(item) === currentKey.value)) {
     currentKey.value = skills.value.length ? skillKey(skills.value[0]) : ''
@@ -340,13 +311,6 @@ function toPayload(item) {
 
 async function addSkill(item) {
   if (isAdded(item.name)) return
-  if (demoMode.value) {
-    skills.value.push({ ...item })
-    currentKey.value = skillKey(item)
-    persistDemo()
-    ElMessage.success(`已添加 ${item.name}`)
-    return
-  }
   try {
     const created = await createSkillApi(toPayload(item))
     await loadSkills()
@@ -373,19 +337,12 @@ async function createSkill() {
     content: newSkill.content,
     category: 'COMMUNITY'
   }
-  if (demoMode.value) {
-    const item = { ...payload, publisher: '我', type: 'community', downloads: 0, status: 1 }
-    skills.value.push(item)
-    currentKey.value = skillKey(item)
-    persistDemo()
-  } else {
-    try {
-      const created = await createSkillApi(payload)
-      await loadSkills()
-      currentKey.value = skillKey(created)
-    } catch (error) {
-      return
-    }
+  try {
+    const created = await createSkillApi(payload)
+    await loadSkills()
+    currentKey.value = skillKey(created)
+  } catch (error) {
+    return
   }
   newSkill.name = ''
   newSkill.description = ''
@@ -396,12 +353,6 @@ async function createSkill() {
 
 async function toggleStatus(item, enabled) {
   const status = enabled ? 1 : 0
-  if (demoMode.value) {
-    item.status = status
-    persistDemo()
-    ElMessage.success(enabled ? '技能已启用' : '技能已停用')
-    return
-  }
   try {
     await updateSkill(item.id, { status })
     item.status = status
@@ -420,16 +371,11 @@ async function removeSkill(item) {
   } catch (error) {
     return
   }
-  if (demoMode.value) {
-    skills.value = skills.value.filter(entry => skillKey(entry) !== skillKey(item))
-    persistDemo()
-  } else {
-    try {
-      await deleteSkill(item.id)
-      await loadSkills()
-    } catch (error) {
-      return
-    }
+  try {
+    await deleteSkill(item.id)
+    await loadSkills()
+  } catch (error) {
+    return
   }
   if (currentKey.value === skillKey(item)) {
     currentKey.value = skills.value.length ? skillKey(skills.value[0]) : ''

@@ -10,9 +10,6 @@
         <span class="brand-tag">管理后台</span>
       </div>
 
-      <h1>管理员登录</h1>
-      <p class="sub">仅限平台管理员访问，登录后将返回管理控制台。</p>
-
       <el-form ref="formRef" :model="form" :rules="rules" label-position="top" @keyup.enter="submit">
         <el-form-item label="管理员账号" prop="username">
           <el-input v-model="form.username" placeholder="admin" size="large" autocomplete="username" />
@@ -144,7 +141,9 @@ async function submit() {
 .brand {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 10px;
+  margin-bottom: 30px;
   font-size: 14px;
   font-weight: 650;
   letter-spacing: 0.01em;
@@ -166,19 +165,6 @@ async function submit() {
   font-size: 10.5px;
   font-weight: 500;
   letter-spacing: 0.04em;
-}
-
-h1 {
-  margin: 34px 0 6px;
-  font-size: 28px;
-  letter-spacing: -0.03em;
-}
-
-.sub {
-  margin: 0 0 28px;
-  color: var(--app-muted);
-  font-size: 12.5px;
-  line-height: 1.6;
 }
 
 .submit-btn {

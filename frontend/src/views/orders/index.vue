@@ -68,29 +68,12 @@
         <el-table-column label="操作" width="170">
           <template #default="{ row }">
             <el-button
-              v-if="row.status === 'pending' && demoMode"
-              link
-              size="small"
-              @click="payNow(row)"
-            >
-              去支付
-            </el-button>
-            <el-button
-              v-else-if="row.status === 'pending'"
+              v-if="row.status === 'pending'"
               link
               size="small"
               @click="cancelOrder(row)"
             >
               取消订单
-            </el-button>
-            <el-button
-              v-if="row.status === 'paid' && row.amount > 0 && demoMode"
-              link
-              size="small"
-              type="danger"
-              @click="applyRefund(row)"
-            >
-              申请退款
             </el-button>
             <el-button
               v-if="row.status === 'cancelled'"
@@ -130,21 +113,11 @@ import dayjs from 'dayjs'
 import { changeOrderStatus, deleteOrder, listOrders } from '@/api/order'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
-import {
-  appendWalletLog,
-  loadOrders,
-  loadWallet,
-  saveOrders,
-  saveWallet
-} from '@/mock/account'
-import { requestRefund } from '@/mock/platform'
-import { rechargeToPurchased } from '@/mock/credits'
 import { downloadCsv } from '@/utils/csv'
 import { fetchAllPages } from '@/utils/pagination'
 
 const router = useRouter()
 const orders = ref([])
-const demoMode = ref(false)
 const status = ref('all')
 const payMethod = ref('all')
 const range = ref([])
@@ -188,25 +161,9 @@ function normalizeOrder(row) {
 async function fetchOrders() {
   try {
     const result = await fetchAllPages(params => listOrders(params))
-    if (!result) {
-      demoMode.value = false
-      orders.value = []
-      if (import.meta.env.DEV) {
-        demoMode.value = true
-        orders.value = loadOrders()
-      }
-      return
-    }
-    demoMode.value = false
-    orders.value = result.list.map(normalizeOrder)
+    orders.value = result ? result.list.map(normalizeOrder) : []
   } catch (error) {
-    // 生产环境不能把接口失败伪装成本地演示订单
-    demoMode.value = false
     orders.value = []
-    if (import.meta.env.DEV) {
-      demoMode.value = true
-      orders.value = loadOrders()
-    }
   }
 }
 
@@ -260,38 +217,6 @@ function resetFilters() {
   range.value = []
 }
 
-async function payNow(row) {
-  if (!demoMode.value) return
-  try {
-    await ElMessageBox.confirm(`确认支付订单 ${row.orderNo || row.id}，金额 ¥${row.amount.toFixed(2)}？`, '支付确认', {
-      confirmButtonText: '确认支付',
-      cancelButtonText: '取消'
-    })
-  } catch (error) {
-    return
-  }
-  row.status = 'paid'
-  saveOrders(orders.value)
-
-  if (row.description.includes('充值')) {
-    const creditValue = Number(row.amount) || 0
-    // 充值到账进入购买积分池，再累加累计充值
-    const credited = rechargeToPurchased(creditValue)
-    const wallet = loadWallet()
-    wallet.totalRecharge = Number((wallet.totalRecharge + creditValue).toFixed(2))
-    saveWallet(wallet)
-    appendWalletLog({
-      id: `wl-${Date.now()}`,
-      createdAt: dayjs().format('YYYY-MM-DD HH:mm'),
-      type: '充值',
-      amount: creditValue,
-      balance: credited.balance,
-      note: `${row.payMethod}充值 · ¥${creditValue.toFixed(2)}`
-    })
-  }
-  ElMessage.success('支付成功')
-}
-
 async function cancelOrder(row) {
   try {
     await ElMessageBox.confirm(`确认取消订单 ${row.orderNo || row.id}？`, '取消订单', {
@@ -300,12 +225,6 @@ async function cancelOrder(row) {
       cancelButtonText: '保留'
     })
   } catch (error) {
-    return
-  }
-  if (demoMode.value) {
-    row.status = 'cancelled'
-    saveOrders(orders.value)
-    ElMessage.success('订单已取消')
     return
   }
   try {
@@ -326,41 +245,12 @@ async function removeOrder(row) {
   } catch (error) {
     return
   }
-  if (demoMode.value) {
-    orders.value = orders.value.filter(entry => entry.id !== row.id)
-    saveOrders(orders.value)
-    ElMessage.success('订单已删除')
-    return
-  }
   try {
     await deleteOrder(row.id)
     orders.value = orders.value.filter(entry => entry.id !== row.id)
     ElMessage.success('订单已删除')
   } catch (error) {
     // 请求层已统一提示错误
-  }
-}
-
-async function applyRefund(row) {
-  if (!demoMode.value) return
-  let reason = ''
-  try {
-    const result = await ElMessageBox.prompt('请填写退款原因，提交后由管理员审核', '申请退款', {
-      confirmButtonText: '提交申请',
-      cancelButtonText: '取消',
-      inputPlaceholder: '例如：重复购买 / 未产生消费',
-      inputValidator: value => (value && value.trim() ? true : '请填写退款原因')
-    })
-    reason = result.value.trim()
-  } catch (error) {
-    return
-  }
-  if (requestRefund(row.id, reason)) {
-    orders.value = loadOrders()
-    ElMessage.success('退款申请已提交，可在后台退款与对账中处理')
-  } else {
-    // 幂等拒绝（已申请过 / 订单状态已变化）时不能静默返回，否则用户以为提交成功
-    ElMessage.warning('该订单当前状态不支持退款申请，请刷新后重试')
   }
 }
 

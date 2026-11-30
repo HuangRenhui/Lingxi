@@ -106,15 +106,13 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useStore } from 'vuex'
 import { ElMessage } from 'element-plus'
 import dayjs from 'dayjs'
 import PageHeader from '@/components/PageHeader.vue'
-import { loadProfile, loadSubscription, saveProfile } from '@/mock/account'
-import { loadPlans } from '@/mock/platform'
-import { setUser } from '@/utils/auth'
+import { getCurrentSubscription } from '@/api/subscription'
 
 const router = useRouter()
 const store = useStore()
@@ -122,7 +120,7 @@ const fileInput = ref(null)
 const saving = ref(false)
 const defaultAvatar = '/images/avatar-default.jpg'
 
-const source = loadProfile()
+const source = store.state.user.profile || {}
 const form = reactive({
   avatar: source.avatar || '',
   nickname: source.nickname || '',
@@ -134,10 +132,18 @@ const form = reactive({
   language: source.language || '简体中文'
 })
 
-const subscription = loadSubscription()
-const planName = computed(() => loadPlans().find(plan => plan.key === subscription.planKey)?.name || '体验版')
+const subscription = ref(null)
+const planName = computed(() => subscription.value?.planName || '体验版')
 const registeredAt = dayjs().subtract(96, 'day').format('YYYY-MM-DD')
 const lastActiveAt = dayjs().format('YYYY-MM-DD HH:mm')
+
+onMounted(async () => {
+  try {
+    subscription.value = await getCurrentSubscription()
+  } catch (error) {
+    subscription.value = null
+  }
+})
 
 function pickAvatar() {
   fileInput.value?.click()
@@ -167,36 +173,11 @@ function onAvatarChange(event) {
 }
 
 function save() {
-  if (!import.meta.env.DEV) {
-    ElMessage.info('资料修改暂未接入后端，请联系管理员更新')
-    return
-  }
-  if (!form.nickname.trim()) {
-    ElMessage.warning('昵称不能为空')
-    return
-  }
-  if (form.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) {
-    ElMessage.error('邮箱格式不正确')
-    return
-  }
-  saving.value = true
-  window.setTimeout(() => {
-    try {
-      saveProfile({ ...form })
-      const nextProfile = { ...(store.state.user.profile || {}), nickname: form.nickname, email: form.email }
-      store.commit('user/SET_PROFILE', nextProfile)
-      setUser(nextProfile)
-      ElMessage.success('资料已保存')
-    } catch (error) {
-      ElMessage.error('资料保存失败，请重试')
-    } finally {
-      saving.value = false
-    }
-  }, 400)
+  ElMessage.info('资料修改暂未接入后端，请联系管理员更新')
 }
 
 function resetForm() {
-  const data = loadProfile()
+  const data = store.state.user.profile || {}
   Object.assign(form, {
     avatar: data.avatar || '',
     nickname: data.nickname || '',

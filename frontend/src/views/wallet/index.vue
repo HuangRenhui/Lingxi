@@ -350,29 +350,23 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import dayjs from 'dayjs'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
-import { appendOrder, appendWalletLog, loadWallet, loadWalletLogs, saveWallet } from '@/mock/account'
-import {
-  couponPayable,
-  isCouponUsable,
-  loadUserCoupons,
-  markCouponUsed,
-  redeemCode as submitRedeemCode
-} from '@/mock/coupons'
-import { creditSummary, loadBatchEntries, loadRewardBatches, rechargeToPurchased } from '@/mock/credits'
+import { getWallet, listWalletTransactions, useRedeemCode } from '@/api/wallet'
+import { couponPayable, isCouponUsable, loadUserCoupons } from '@/mock/coupons'
+import { creditSummary, loadBatchEntries, loadRewardBatches } from '@/mock/credits'
 import { downloadCsv } from '@/utils/csv'
 import { amounts, payMethods, rules } from './constants'
 
 const route = useRoute()
 const router = useRouter()
 const isDev = import.meta.env.DEV
-const wallet = ref(loadWallet())
-const logs = ref(loadWalletLogs())
+const wallet = ref({ balance: 0, frozen: 0, totalRecharge: 0, totalSpent: 0 })
+const logs = ref([])
 // 积分构成：购买积分 + 奖励积分；奖励按批次展示并可查明细
 const credit = ref(creditSummary())
 const rewardBatches = ref(loadRewardBatches())
@@ -394,10 +388,34 @@ const type = ref('all')
 const page = ref(1)
 const pageSize = 8
 
-// 模拟支付的延时任务：组件卸载后必须清理，避免仍在后台写钱包数据
-let rechargeTimer = null
-let redeemTimer = null
-let unmounted = false
+const TYPE_LABELS = {
+  RECHARGE: '充值',
+  CONSUME: '消费',
+  REWARD: '奖励',
+  REFUND: '退款',
+  FREEZE: '冻结',
+  UNFREEZE: '解冻'
+}
+
+function normalizeWallet(data) {
+  return {
+    balance: Number(data?.balance) || 0,
+    frozen: Number(data?.frozen) || 0,
+    totalRecharge: Number(data?.totalRecharge) || 0,
+    totalSpent: Number(data?.totalSpent) || 0
+  }
+}
+
+function normalizeLog(row) {
+  return {
+    id: row.id,
+    createdAt: row.createdAt ? dayjs(row.createdAt).format('YYYY-MM-DD HH:mm') : '—',
+    type: TYPE_LABELS[row.type] || row.type || '—',
+    amount: Number(row.amount) || 0,
+    balance: Number(row.balance) || 0,
+    note: row.note || '—'
+  }
+}
 
 const filteredLogs = computed(() =>
   logs.value.filter(log => type.value === 'all' || log.type === type.value)
@@ -433,18 +451,6 @@ watch(type, () => {
   page.value = 1
 })
 
-onBeforeUnmount(() => {
-  unmounted = true
-  if (rechargeTimer) {
-    window.clearTimeout(rechargeTimer)
-    rechargeTimer = null
-  }
-  if (redeemTimer) {
-    window.clearTimeout(redeemTimer)
-    redeemTimer = null
-  }
-})
-
 function selectAmount(value) {
   amount.value = value
 }
@@ -457,7 +463,7 @@ function openRecharge() {
   rechargeVisible.value = true
 }
 
-onMounted(() => {
+onMounted(async () => {
   userCoupons.value = loadUserCoupons()
   const couponId = String(route.query.coupon || '')
   if (couponId) {
@@ -475,14 +481,24 @@ onMounted(() => {
     rechargeVisible.value = true
     router.replace({ path: route.path })
   }
-  refreshCredits()
+  await refreshCredits()
 })
 
-/** 重新读取积分账户：充值、兑换、退款后都必须刷新，否则拆分展示会滞后 */
-function refreshCredits() {
+/** 重新读取积分账户与流水；充值、兑换、退款后都必须刷新 */
+async function refreshCredits() {
   credit.value = creditSummary()
   rewardBatches.value = loadRewardBatches()
-  wallet.value = loadWallet()
+  try {
+    const [account, transactions] = await Promise.all([
+      getWallet(),
+      listWalletTransactions({ page: 1, size: 100 })
+    ])
+    wallet.value = normalizeWallet(account)
+    logs.value = Array.isArray(transactions) ? transactions.map(normalizeLog) : []
+  } catch (error) {
+    wallet.value = { balance: 0, frozen: 0, totalRecharge: 0, totalSpent: 0 }
+    logs.value = []
+  }
 }
 
 /** 30 天内到期视为「即将过期」，用于卡片角标与顶部提醒 */
@@ -506,102 +522,28 @@ function focusRedeem() {
 }
 
 function recharge() {
-  if (!import.meta.env.DEV) {
-    ElMessage.info('在线充值暂未接入，请通过后台或兑换码入账')
-    return
-  }
-  if (!amount.value || amount.value < 1) {
-    ElMessage.warning('请输入有效的充值金额')
-    return
-  }
-  if (recharging.value) return
-  recharging.value = true
-  rechargeTimer = window.setTimeout(() => {
-    rechargeTimer = null
-    if (unmounted) return
-    try {
-      const value = Number(amount.value)
-      const coupon = chosenCoupon.value
-      const paid = payable.value
-      const bonus = amounts.find(item => item.value === value)?.bonus
-      const bonusValue = bonus ? Number(bonus.replace(/\D/g, '')) : 0
-      const total = value + bonusValue
-
-      // 充值进入购买积分池：先写积分账户，再回读钱包，避免页面快照覆盖期间发生的扣费
-      const credited = rechargeToPurchased(total)
-      const current = loadWallet()
-      const baseRecharge = Number(current.totalRecharge) || 0
-      current.totalRecharge = Number((baseRecharge + total).toFixed(2))
-      saveWallet(current)
-      wallet.value = loadWallet()
-
-      appendWalletLog({
-        id: `wl-${Date.now()}`,
-        createdAt: dayjs().format('YYYY-MM-DD HH:mm'),
-        type: '充值',
-        amount: total,
-        balance: credited.balance,
-        note: `${payMethod.value}充值 · ¥${paid.toFixed(2)}${coupon ? ` · 优惠券 ${coupon.name}` : ''}${bonusValue ? ` · 含赠送 ${bonusValue} 积分` : ''}`
-      })
-      appendOrder({
-        id: `LX${dayjs().format('YYYYMMDDHHmmss')}${Math.floor(Math.random() * 900 + 100)}`,
-        amount: paid,
-        description: `积分充值${coupon ? ` · ${coupon.name}` : ''}${bonusValue ? ` · 赠 ${bonusValue} 积分` : ''}`,
-        status: 'paid',
-        payMethod: payMethod.value,
-        createdAt: dayjs().format('YYYY-MM-DD HH:mm')
-      })
-      if (coupon) {
-        markCouponUsed(coupon.id)
-        userCoupons.value = loadUserCoupons()
-        chosenCouponId.value = ''
-      }
-      logs.value = loadWalletLogs()
-      refreshCredits()
-      rechargeVisible.value = false
-      page.value = 1
-      ElMessage.success(`充值成功，到账 ${total} 积分`)
-    } catch (error) {
-      ElMessage.error('充值失败，请稍后重试')
-    } finally {
-      recharging.value = false
-    }
-  }, 600)
+  ElMessage.info('在线充值暂未接入，请通过后台或兑换码入账')
 }
 
-function redeem() {
-  // 后端尚未提供用户侧兑换码接口，生产环境只保留展示
-  if (!import.meta.env.DEV) {
-    ElMessage.info('兑换码功能暂未接入')
+async function redeem() {
+  if (redeeming.value) return
+  const code = redeemCode.value.trim()
+  if (!code) {
+    ElMessage.warning('请输入兑换码')
     return
   }
-  if (redeeming.value) return
   redeeming.value = true
-  redeemTimer = window.setTimeout(() => {
-    redeemTimer = null
-    if (unmounted) return
-    try {
-      const result = submitRedeemCode(redeemCode.value)
-      appendOrder({
-        id: `LX${dayjs().format('YYYYMMDDHHmmss')}${Math.floor(Math.random() * 900 + 100)}`,
-        amount: 0,
-        description: `兑换码兑换 · ${result.amount} 积分`,
-        status: 'paid',
-        payMethod: '兑换码',
-        createdAt: dayjs().format('YYYY-MM-DD HH:mm')
-      })
-      wallet.value = loadWallet()
-      logs.value = loadWalletLogs()
-      refreshCredits()
-      redeemCode.value = ''
-      page.value = 1
-      ElMessage.success(`兑换成功，获得 ${result.amount} 积分`)
-    } catch (error) {
-      ElMessage.error(error?.message || '兑换失败，请稍后重试')
-    } finally {
-      redeeming.value = false
-    }
-  }, 500)
+  try {
+    await useRedeemCode(code)
+    await refreshCredits()
+    redeemCode.value = ''
+    page.value = 1
+    ElMessage.success('兑换成功，积分已到账')
+  } catch (error) {
+    // 请求层已统一提示错误
+  } finally {
+    redeeming.value = false
+  }
 }
 
 function typeOf(value) {

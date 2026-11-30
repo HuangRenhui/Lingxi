@@ -57,12 +57,6 @@
 
         <div v-if="loadError" class="load-hint">{{ loadError }}</div>
 
-        <div v-if="demoMode" class="demo-strip">
-          <el-icon><InfoFilled /></el-icon>
-          <span>后端未连接，当前展示本地演示任务；新增与修改仅保存在本机。</span>
-          <el-button link size="small" @click="retryConnect">重试连接</el-button>
-        </div>
-
         <div v-if="!loading && !tasks.length" class="panel">
           <EmptyState text="还没有定时任务，先从模板创建一个吧" />
         </div>
@@ -274,13 +268,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import TablePager from '@/components/TablePager.vue'
 import { createTask, deleteTask, listTasks, updateTask, updateTaskStatus } from '@/api/task'
 import { fetchAllPages } from '@/utils/pagination'
-import {
-  loadDemoTasks,
-  loadTaskRuns,
-  saveDemoTasks,
-  saveTaskRuns
-} from '@/mock/account'
-import { chargeCredits, refundCredits } from '@/mock/platform'
+import { loadTaskRuns, saveTaskRuns } from '@/mock/account'
 import {
   frequencyOptions,
   mcpOptions,
@@ -299,7 +287,6 @@ const loadError = ref('')
 const runStatus = ref('all')
 const runTrigger = ref('all')
 const runRows = ref(loadTaskRuns())
-const demoMode = ref(false)
 const page = ref(1)
 const pageSize = 10
 
@@ -386,39 +373,16 @@ async function loadTasks() {
   loadError.value = ''
   try {
     const result = await fetchAllPages(params => listTasks(params))
-    // 接口异常时可能返回 null（未命中的 Mock 路由），直接赋值会让表格渲染报错
+    tasks.value = result ? result.list : []
     if (!result) {
-      demoMode.value = false
-      tasks.value = []
-      loadError.value = import.meta.env.DEV
-        ? '任务数据格式异常，已切换到本地演示数据'
-        : '任务数据格式异常，请稍后重试'
-      if (import.meta.env.DEV) {
-        demoMode.value = true
-        tasks.value = loadDemoTasks()
-      }
-      return
+      loadError.value = '任务数据格式异常，请稍后重试'
     }
-    tasks.value = result.list
-    demoMode.value = false
   } catch (error) {
-    // 只有开发环境允许回退演示数据；生产必须暴露错误，不能假装加载成功
-    demoMode.value = false
     tasks.value = []
-    loadError.value = import.meta.env.DEV
-      ? '后端不可用，已切换到本地演示任务'
-      : '无法加载任务，请检查网络或稍后重试'
-    if (import.meta.env.DEV) {
-      demoMode.value = true
-      tasks.value = loadDemoTasks()
-    }
+    loadError.value = '无法加载任务，请检查网络或稍后重试'
   } finally {
     loading.value = false
   }
-}
-
-function retryConnect() {
-  loadTasks()
 }
 
 function openCreate() {
@@ -490,27 +454,6 @@ async function submit() {
       jitterSeconds: form.jitterSeconds,
       maxRounds: form.maxRounds
     }
-    if (demoMode.value) {
-      if (editingId.value) {
-        const target = tasks.value.find(item => item.id === editingId.value)
-        if (target) Object.assign(target, payload)
-      } else {
-        tasks.value = [
-          {
-            id: `tk-${Date.now()}`,
-            ...payload,
-            status: 'ENABLED',
-            runCount: 0,
-            createdAt: dayjs().format('YYYY-MM-DD HH:mm')
-          },
-          ...tasks.value
-        ]
-      }
-      saveDemoTasks(tasks.value)
-      ElMessage.success(editingId.value ? '任务已更新' : '任务已创建')
-      dialogVisible.value = false
-      return
-    }
     if (editingId.value) {
       await updateTask(editingId.value, payload)
       ElMessage.success('任务已更新')
@@ -528,11 +471,6 @@ async function submit() {
 }
 
 async function onStatusChange(row, value) {
-  if (demoMode.value) {
-    saveDemoTasks(tasks.value)
-    ElMessage.success(value === 'ENABLED' ? '任务已启用' : '任务已停用')
-    return
-  }
   try {
     await updateTaskStatus(row.id, value)
     ElMessage.success(value === 'ENABLED' ? '任务已启用' : '任务已停用')
@@ -548,9 +486,7 @@ let unmounted = false
 const runningTaskIds = new Set()
 
 /**
- * 收敛上一次会话遗留的「运行中」记录。
- * 定时器只存在于内存中，刷新/关页后不会再收敛，若不处理这些记录会永久停在 RUNNING，
- * 且当初预扣的积分不会退回。refunded 标记保证每条记录只退一次。
+ * 收敛上一次会话遗留的「运行中」记录；运行记录仍为本机数据，不再产生模拟积分退回。
  */
 function normalizeInterruptedRuns() {
   let dirty = false
@@ -559,14 +495,8 @@ function normalizeInterruptedRuns() {
     row.status = 'FAILED'
     row.duration = '—'
     row.rounds = '0 / 6'
-    row.result = '页面刷新导致本次运行中断，预扣积分已退回。'
+    row.result = '页面刷新导致本次运行中断。'
     row.refunded = true
-    refundCredits({
-      amount: 0.5,
-      service: '定时任务',
-      model: 'scheduled',
-      reason: '页面刷新中断'
-    })
     dirty = true
   })
   if (dirty) saveTaskRuns(runRows.value)
@@ -580,17 +510,6 @@ function runNow(row) {
   }
   if (runningTaskIds.has(row.id)) {
     ElMessage.warning('该任务正在运行中，请等待本次运行结束')
-    return
-  }
-  const charged = chargeCredits({
-    amount: 0.5,
-    service: '定时任务',
-    operation: 'agent/tasks/run',
-    model: row.model || 'scheduled',
-    duration: '—'
-  })
-  if (!charged.ok) {
-    ElMessage.warning(`积分不足，当前余额 ${charged.balance}，请先充值`)
     return
   }
 
@@ -624,19 +543,13 @@ function runNow(row) {
     saveTaskRuns(runRows.value)
     ElMessage.success(`「${row.name}」运行完成`)
   }, 2000)
-  runTimers.set(record.id, { timerId, amount: 0.5 })
+  runTimers.set(record.id, { timerId })
 }
 
 async function remove(row) {
   try {
     await ElMessageBox.confirm(`确认删除任务「${row.name}」？`, '删除确认', { type: 'warning' })
   } catch (error) {
-    return
-  }
-  if (demoMode.value) {
-    tasks.value = tasks.value.filter(item => item.id !== row.id)
-    saveDemoTasks(tasks.value)
-    ElMessage.success('任务已删除')
     return
   }
   try {
@@ -671,19 +584,16 @@ onMounted(() => {
 onBeforeUnmount(() => {
   unmounted = true
   if (!runTimers.size) return
-  runTimers.forEach(({ timerId, amount }, id) => {
+  runTimers.forEach(({ timerId }, id) => {
     window.clearTimeout(timerId)
     const target = runRows.value.find(item => item.id === id)
     if (target) {
       target.status = 'FAILED'
       target.duration = '—'
       target.rounds = '0 / 6'
-      target.result = '页面已离开，本次手动运行被中断，预扣积分已退回。'
-      // 标记已退费，避免下次进入页面时被 normalizeInterruptedRuns 重复退一次
+      target.result = '页面已离开，本次手动运行被中断。'
       target.refunded = true
     }
-    // 断开前端模拟后任务不会自行结束，需退回本次预扣积分，避免卡单与扣费丢失
-    refundCredits({ amount, service: '定时任务', model: 'scheduled', reason: '页面卸载中断' })
   })
   saveTaskRuns(runRows.value)
   runTimers.clear()
