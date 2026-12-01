@@ -4,8 +4,8 @@
 
 > 可运行、可部署的 AI 创作平台：前端 Vue 3 + Element Plus（用户端与管理后台全量页面，内置演示数据可独立运行），后端 Spring Boot + B1-B12 业务模块；当前后端已落地登录、令牌刷新/注销、B7 任务定义与 AI 应用 / API Key / 通知 / 设备 / 技能 / 连接器 / 产物 / 订单 / 钱包 / 订阅等基础管理接口，**B7 无人值守 Agent 编排引擎是后续里程碑的核心方向**。
 
-![Java](https://img.shields.io/badge/Java-8-orange)
-![Spring Boot](https://img.shields.io/badge/Spring%20Boot-2.7.18-brightgreen)
+![Java](https://img.shields.io/badge/Java-21-orange)
+![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.3.5-brightgreen)
 ![Vue](https://img.shields.io/badge/Vue-3.5-42b883)
 ![MySQL](https://img.shields.io/badge/MySQL-8.0-4479a1)
 ![Redis](https://img.shields.io/badge/Redis-7.x-dc382d)
@@ -16,7 +16,7 @@
 灵犀提供对话、图片、视频、音乐四类创作入口，内置 ChatGPT、Claude、Gemini、Grok、DeepSeek、Kimi、通义千问、豆包 8 个对话应用与 22 个创作工具，并配套定时任务、控制台、账号体系与管理后台。项目按开箱即用组织，既可本地开发，也可直接构建发布：
 
 - **前端**：Vue 3 + Element Plus + Vite + Vue Router + Vuex，深色主题，按「首页 + 创作区 + 控制台 + 管理后台」组织，页面由统一配置注册表驱动；
-- **后端**：Spring Boot 2.7.18 + MyBatis-Plus + Spring Security + JWT，按 B1-B12 模块边界逐步建设；
+- **后端**：Spring Boot 3.3.5（JDK 21）+ MyBatis-Plus + Spring Security + JWT，按 B1-B12 模块边界逐步建设；
 - **基础设施**：MySQL 8 + Redis 7，Docker Compose 一键启动；
 - **文档**：中文 / English README，以及架构、功能、接口、数据库、开发指南与页面补充 Spec。
 
@@ -32,23 +32,24 @@
 | AI 应用 / API Key / 通知 / 设备 / 技能 / 连接器管理 | ✅ 后端接口 |
 | 产物管理（分页筛选、收藏/回收站状态） | ✅ 后端接口 |
 | 订单 / 钱包 / 订阅管理 | ✅ 后端接口 |
-| 用户端页面（首页、8 个对话应用、22 个创作工具、任务、作品、控制台 10 页、账号 3 页） | ✅ 前端完成（演示数据） |
-| 管理后台（19 个页面、管理员登录、隐藏入口、分组导航） | ✅ 前端完成（演示数据） |
-| 计费规则成本核算（输入/输出/缓存分档、毛利预警） | ✅ 前端完成（演示数据） |
+| 用户端页面（首页、8 个对话应用、22 个创作工具、任务、作品、控制台 10 页、账号 3 页） | ✅ 前端完成 |
+| 作品 / 技能 / 连接器 / 订单 / 钱包 / 订阅 / 设备 / 通知页面 | ✅ 已接后端接口 |
+| 管理后台（19 个页面、管理员登录、隐藏入口、分组导航） | ✅ 前端完成 |
+| 后台订阅套餐 / 优惠券 / 兑换码 / 计费规则 / 敏感词 | ✅ 已接后端接口 |
 | 列表分页、表格固定列与深色主题适配 | ✅ |
 | 模型网关（B2） | ⬜ 规划 |
 | 任务调度器与多轮编排（B7 后半） | ⬜ 规划 |
-| 计费规则与支付回调（B3 计费 / B6） | ⬜ 后端规划，前端演示页已完成 |
+| 支付回调（B6） | ⬜ 接口已实现，待联调 |
 | 用量 / 后台 / 报表 / 本机通道（B9-B12） | ⬜ 后端规划，前端演示页已完成 |
 
-> 登录、定时任务以及上述基础管理能力已提供后端接口；其余业务页面当前仍使用 `frontend/src/mock` 下的演示数据，数据保存在浏览器 `localStorage`，不依赖后端。
+> 登录、定时任务与上表标注「已接后端接口」的能力均走真实接口；其余页面（首页、创作区、应用广场、API Key、账号资料等）仍使用 `frontend/src/mock` 下的演示数据，数据保存在浏览器 `localStorage`，不依赖后端。
 
 ## 核心设计
 
 - **模块边界**：B1 用户、B2 模型网关、B3 计费订单、B4 钱包、B5 订阅、B6 支付充值、B7 无人值守 Agent、B8 产物、B9 用量、B10 后台、B11 报表、B12 本机浏览器通道。
 - **B7 双通道**：`CLOUD_WORKER` 云端执行（关掉设备也继续）、`LOCAL_RUNNER` 本机执行（依赖本机登录态/内网资源）。
 - **B7 状态机**：`PENDING → RUNNING → SUCCESS / FAILED / ROUND_LIMIT / CANCELLED`。
-- **统一响应**：HTTP 统一 200，业务结果由 `code` 表达；用户端前端拦截器统一处理 401（自动刷新并重放一次）与错误提示。
+- **统一响应**：成功响应统一 `code=0`；异常按语义返回真实 HTTP 状态码（400 / 401 / 403 / 404 / 409），不再一律 200。前端拦截器统一处理 401（自动刷新并重放一次）与错误提示。
 - **计费前置**：后续所有模型调用只经过 B2 网关，便于计量、计费与渠道切换。
 - **计费口径**：对话类区分输入 / 输出 / 缓存输入三档单价，上游成本与售价同单位录入并实时折算毛利率，低于 15% 预警、为负即为亏损。
 - **成本对账**：按 `usage_record` 汇总成本与收费，月度与上游账单核对；流式请求必须取回 usage，用户中断也按已产生用量扣费。
@@ -62,10 +63,10 @@
 
 | 组件 | 版本 / 选型 |
 | --- | --- |
-| JDK | 1.8+（target 1.8；构建需 JDK，已验证 JDK 21） |
-| Spring Boot | 2.7.18 |
+| JDK | 21（`java.version=21`） |
+| Spring Boot | 3.3.5 |
 | 安全 | Spring Security + JWT（jjwt 0.11.5）+ BCrypt |
-| 持久层 | MyBatis-Plus 3.5.7 + MySQL 8 |
+| 持久层 | MyBatis-Plus 3.5.7（spring-boot3-starter）+ mysql-connector-j |
 | 缓存 | Redis + Spring Data Redis |
 | 接口文档 | Knife4j / OpenAPI 3 |
 | 构建 | Maven |
@@ -86,7 +87,7 @@
 浏览器（Vue 3 + Element Plus）
         │  /api（JSON + JWT）
         ▼
-Spring Boot 2.7
+Spring Boot 3.3（JDK 21）
   controller → service → mapper → MySQL
   security / common / config / dto / vo / entity
         │
@@ -242,7 +243,7 @@ lingxi/
 | 总览 | 仪表盘、实时监控 |
 | 用户与运营 | 用户管理、任务管理、操作日志 |
 | 交易 | 订单管理、退款与对账、支付平台、积分管理、兑换码与优惠券、订阅套餐、推荐管理 |
-| 内容与合规 | 内容审核 |
+| 内容与合规 | 敏感词库 |
 | 平台配置 | 模型管理、平台接入、计费规则、系统设置 |
 | 数据 | 用量记录、报表分析 |
 
@@ -279,7 +280,7 @@ lingxi/
 | GET | `/api/auth/profile` | 当前用户 |
 | POST | `/api/auth/logout` | 退出登录（幂等，旧令牌加入黑名单） |
 | POST | `/api/auth/refresh` | 刷新令牌（旧令牌立即失效） |
-| GET | `/api/agent/tasks` | 任务列表（支持 `page` / `size` 分页，响应仍为数组） |
+| GET | `/api/agent/tasks` | 任务列表（支持 `page` / `size` 分页，响应为分页对象） |
 | POST | `/api/agent/tasks` | 新建任务 |
 | PUT | `/api/agent/tasks/{id}` | 更新任务 |
 | PATCH | `/api/agent/tasks/{id}/status` | 启停任务 |
@@ -303,8 +304,9 @@ lingxi/
 | GET / PUT / DELETE | `/api/skills/{id}` | 技能详情 / 更新 / 删除 |
 | GET / POST | `/api/connectors` | 连接器列表 / 新建 |
 | GET / PUT / DELETE | `/api/connectors/{id}` | 连接器详情 / 更新 / 删除 |
-| GET / POST | `/api/artifacts` | 产物列表（支持 `type` / `keyword` / `trashed`）/ 新建 |
-| GET / PUT / DELETE | `/api/artifacts/{id}` | 产物详情 / 更新 / 删除 |
+| GET / POST | `/api/artifacts` | 产物列表（支持 `type` / `keyword` / `trashed`，返回分页对象）/ 新建 |
+| GET / PUT / DELETE | `/api/artifacts/{id}` | 产物详情 / 更新（收藏、回收站）/ 彻底删除（物理删除） |
+| PATCH / DELETE | `/api/artifacts/batch` | 批量更新状态 / 批量彻底删除 |
 | GET / POST | `/api/orders` | 订单列表（支持 `status` / `type` / `keyword`）/ 新建 |
 | GET / PUT / PATCH / DELETE | `/api/orders/{id}` | 订单详情 / 更新 / 取消 / 删除 |
 | GET | `/api/wallet` | 钱包账户 |
@@ -313,6 +315,7 @@ lingxi/
 | GET / POST | `/api/subscriptions` | 当前订阅 / 开通、续费或变更套餐 |
 | PUT / DELETE | `/api/subscriptions/current` | 自动续费开关 / 取消订阅 |
 | GET | `/api/subscriptions/history` | 订阅历史 |
+| GET / POST / PUT / DELETE | `/api/admin/subscription-plans`、`/admin/coupons`、`/admin/redeem-codes`、`/admin/billing-rules`、`/admin/moderation-words` | 后台运营配置：套餐、优惠券、兑换码、计费规则、敏感词（均需 ADMIN） |
 
 完整字段与示例见 [接口文档](./docs/接口文档.md)。
 
@@ -340,7 +343,7 @@ lingxi/
 
 ## 合规提示
 
-- 支付、订阅、内容生成与数据存储上线前，需完成相应资质、支付回调验签、内容审核与隐私合规评估；
+- 支付、订阅、内容生成与数据存储上线前，需完成相应资质、支付回调验签、内容合规与隐私评估；
 - 严禁将演示账号、默认 JWT 密钥、数据库口令用于生产环境。
 
 ## 贡献

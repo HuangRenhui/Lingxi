@@ -4,8 +4,8 @@ English | [简体中文](./README.md)
 
 > A runnable, deployable AI creation platform: Vue 3 + Element Plus frontend (all user and admin pages, runnable on mock data alone), Spring Boot + B1-B12 backend. The backend currently ships login, token refresh/logout, B7 task-definition management, and base APIs for applications, API keys, notifications, devices, skills, connectors, artifacts, orders, wallet, and subscriptions; the **B7 unattended agent orchestration engine is the core direction of the upcoming milestones**.
 
-![Java](https://img.shields.io/badge/Java-8-orange)
-![Spring Boot](https://img.shields.io/badge/Spring%20Boot-2.7.18-brightgreen)
+![Java](https://img.shields.io/badge/Java-21-orange)
+![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.3.5-brightgreen)
 ![Vue](https://img.shields.io/badge/Vue-3.5-42b883)
 ![MySQL](https://img.shields.io/badge/MySQL-8.0-4479a1)
 ![Redis](https://img.shields.io/badge/Redis-7.x-dc382d)
@@ -15,7 +15,7 @@ English | [简体中文](./README.md)
 Lingxi provides four creation tracks — chat, image, video, and music — with 8 chat apps (ChatGPT, Claude, Gemini, Grok, DeepSeek, Kimi, Qwen, Doubao) and 22 creation tools, plus scheduled tasks, a console, account management, and an admin console. It runs locally or deploys as a full stack:
 
 - **Frontend**: Vue 3 + Element Plus + Vite + Vue Router + Vuex, with a dark theme and config-driven pages, organized as home + creation area + console + admin.
-- **Backend**: Spring Boot 2.7.18 + MyBatis-Plus + Spring Security + JWT, with boundaries for modules B1-B12.
+- **Backend**: Spring Boot 3.3.5 (JDK 21) + MyBatis-Plus + Spring Security + JWT, with boundaries for modules B1-B12.
 - **Infrastructure**: MySQL 8 + Redis 7, runnable with Docker Compose.
 - **Docs**: Chinese and English READMEs, plus architecture, feature, API, database, development, and page-spec docs.
 
@@ -28,27 +28,28 @@ The frontend ships a built-in mock layer, so every page works locally without th
 | Project skeleton (frontend + backend + Docker + docs) | ✅ |
 | Login / JWT authentication / token refresh and logout / current user | ✅ |
 | Task list, create, update, enable/disable, delete | ✅ |
-| User-facing pages (home, 8 chat apps, 22 tools, tasks, assets, 10 console pages, 3 account pages) | ✅ Frontend done (mock data) |
-| Admin console (19 pages, admin login, hidden entry, grouped navigation) | ✅ Frontend done (mock data) |
-| Billing-rule cost accounting (input/output/cached tiers, margin alerts) | ✅ Frontend done (mock data) |
+| User-facing pages (home, 8 chat apps, 22 tools, tasks, assets, 10 console pages, 3 account pages) | ✅ Frontend done |
+| Assets / skills / connectors / orders / wallet / subscriptions / devices / notifications pages | ✅ Wired to backend APIs |
+| Admin console (19 pages, admin login, hidden entry, grouped navigation) | ✅ Frontend done |
+| Admin subscription plans / coupons / redeem codes / billing rules / sensitive words | ✅ Wired to backend APIs |
 | Table pagination, fixed columns, and dark theme | ✅ |
 | Model gateway (B2) | ⬜ Planned |
 | Scheduler and multi-round agent loop (B7) | ⬜ Planned |
-| Billing rules / payment callbacks (B3 billing, B6) | ⬜ Backend planned; frontend demo pages done |
-| Artifacts (B8) | 🟡 List / detail / create / update / delete APIs done |
-| Orders (B3), wallet (B4), subscriptions (B5) | 🟡 Base APIs done; payment callbacks and balance changes pending |
+| Payment callbacks (B6) | ⬜ API implemented, pending integration |
+| Artifacts (B8) | ✅ List / detail / create / update / delete / batch APIs done |
+| Orders (B3), wallet (B4), subscriptions (B5) | ✅ Base APIs done; payment callbacks and balance changes pending |
 | Usage / admin / reports / local channel (B9-B12) | ⬜ Backend planned; frontend demo pages done |
 
 Demo account: `admin / Admin@123` (initialization only; change before deployment).
 
-> Except for login, tasks and base management APIs, business pages currently read demo data from `frontend/src/mock`, stored in the browser's `localStorage` and independent of the backend.
+> Login, tasks, and every capability marked ✅ above run against real APIs; the remaining pages (home, creation area, app catalog, API keys, account profile) still read demo data from `frontend/src/mock`, stored in the browser's `localStorage` and independent of the backend.
 
 ## Core Design
 
 - **Module boundaries**: B1 users, B2 model gateway, B3 billing & orders, B4 wallet, B5 subscriptions, B6 payments & top-ups, B7 unattended agent, B8 artifacts, B9 usage, B10 admin, B11 reports, B12 local browser channel.
 - **B7 dual channel**: `CLOUD_WORKER` runs in the cloud even when the user's device is offline; `LOCAL_RUNNER` runs on a paired browser/device for local sessions and intranet resources.
 - **B7 state machine**: `PENDING → RUNNING → SUCCESS / FAILED / ROUND_LIMIT / CANCELLED`.
-- **Unified response**: HTTP 200 with a business `code`; the user-side frontend interceptor handles 401 (refresh and replay once) and error messages centrally.
+- **Unified response**: successful responses use `code=0`; errors return real HTTP status codes (400 / 401 / 403 / 404 / 409). The frontend interceptor handles 401 (refresh and replay once) and error messages centrally.
 - **Billing by design**: all model calls go through the B2 gateway so usage can be metered and channels can be swapped.
 - **Billing basis**: chat models price input, output, and cached input separately; upstream cost is entered in the same unit as the sale price, and the margin is recomputed live — below 15% warns, below zero means a loss.
 - **Cost reconciliation**: `usage_record` aggregates cost and charge, reconciled against upstream invoices monthly; streaming calls must return usage, and cancelled runs are still charged for the usage already produced.
@@ -62,10 +63,10 @@ Demo account: `admin / Admin@123` (initialization only; change before deployment
 
 | Component | Choice |
 | --- | --- |
-| JDK | 1.8+ (target 1.8; a JDK, not a JRE, is required; JDK 21 verified) |
-| Spring Boot | 2.7.18 |
+| JDK | 21 (`java.version=21`) |
+| Spring Boot | 3.3.5 |
 | Security | Spring Security + JWT (jjwt 0.11.5) + BCrypt |
-| Persistence | MyBatis-Plus 3.5.7 + MySQL 8 |
+| Persistence | MyBatis-Plus 3.5.7 (spring-boot3-starter) + mysql-connector-j |
 | Cache | Redis + Spring Data Redis |
 | API docs | Knife4j / OpenAPI 3 |
 | Build | Maven |
@@ -86,7 +87,7 @@ Demo account: `admin / Admin@123` (initialization only; change before deployment
 Browser (Vue 3 + Element Plus)
         │  /api (JSON + JWT)
         ▼
-Spring Boot 2.7
+Spring Boot 3.3 (JDK 21)
   controller → service → mapper → MySQL
   security / common / config / dto / vo / entity
         │
@@ -300,7 +301,7 @@ See the [API documentation](./docs/接口文档.md) for fields and examples (Chi
 
 ## Compliance Notes
 
-- Before launch, complete payment verification, content moderation, privacy assessments, and any required licenses.
+- Before launch, complete payment verification, content compliance checks, privacy assessments, and any required licenses.
 - Never use demo accounts, default JWT secrets, or default database passwords in production.
 
 ## Contributing
