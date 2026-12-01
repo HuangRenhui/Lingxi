@@ -3,7 +3,8 @@
 -- 生产环境请勿执行本脚本，或执行后立即通过环境变量/管理接口重置管理员口令；口令不以明文写入仓库。
 
 INSERT IGNORE INTO sys_user (id, username, password, nickname, role, status, deleted)
-VALUES (1, 'admin', '$2b$10$TyGTQFtbQpWK9kseDlLHC.YyE/kMhpNgdvTJ7b5YsqRL.5Rnw09NC', '演示管理员', 'ADMIN', 1, 0);
+VALUES (1, 'admin', '$2b$10$TyGTQFtbQpWK9kseDlLHC.YyE/kMhpNgdvTJ7b5YsqRL.5Rnw09NC', '演示管理员', 'ADMIN', 1, 0),
+       (2, 'demo', '$2b$10$TyGTQFtbQpWK9kseDlLHC.YyE/kMhpNgdvTJ7b5YsqRL.5Rnw09NC', '演示用户', 'USER', 1, 0);
 
 INSERT IGNORE INTO ai_task (id, user_id, name, prompt_template, model, run_location, timezone,
                             schedule_type, execute_time, week_days, jitter_seconds, max_rounds,
@@ -84,3 +85,38 @@ VALUES (1, 'LX202611180006', 1, '专业版订阅 · 月付', 'SUBSCRIPTION', 68.
         DATE_SUB(NOW(), INTERVAL 4 DAY), 0),
        (4, 'LX202611130009', 1, '积分充值', 'RECHARGE', 50.000000, 'WECHAT', 'PENDING',
         NULL, 0);
+
+INSERT IGNORE INTO usage_record (id, user_id, request_id, service, operation, model, status_code,
+                                 duration_ms, input_tokens, output_tokens, cached_tokens, unit_count,
+                                 cost_amount, charge_credits, balance_after, channel_id, error_message,
+                                 created_at, deleted)
+VALUES (1, 1, 'SEED-USAGE-0001', 'CHAT', 'chat/completions', 'gpt-4o', 200,
+        1200, 320, 120, 48, 0, 0.120000, 0.200000, 128.600000, 1, NULL,
+        DATE_SUB(NOW(), INTERVAL 1 HOUR), 0),
+       (2, 1, 'SEED-USAGE-0002', 'IMAGE', 'images/generations', 'nano-banana', 200,
+        3400, 0, 0, 0, 1, 0.100000, 0.140000, 128.400000, 1, NULL,
+        DATE_SUB(NOW(), INTERVAL 3 HOUR), 0),
+       (3, 1, 'SEED-USAGE-0003', 'VIDEO', 'videos/generations', 'doubao-seedance-2.0', 200,
+        86000, 0, 0, 0, 1, 6.200000, 8.400000, 120.000000, 2, NULL,
+        DATE_SUB(NOW(), INTERVAL 1 DAY), 0),
+       (4, 1, 'SEED-USAGE-0004', 'MUSIC', 'music/generations', 'suno-v6', 200,
+        22000, 0, 0, 0, 1, 0.400000, 0.560000, 119.440000, 2, NULL,
+        DATE_SUB(NOW(), INTERVAL 2 DAY), 0),
+       (5, 1, 'SEED-USAGE-0005', 'CHAT', 'chat/completions', 'deepseek-v4-pro', 500,
+        900, 0, 0, 0, 0, 0.020000, 0.000000, 119.440000, 1, 'upstream timeout',
+        DATE_SUB(NOW(), INTERVAL 2 DAY), 0),
+       (6, 2, 'SEED-USAGE-0006', 'CHAT', 'chat/completions', 'gpt-4o', 200,
+        1100, 800, 260, 0, 0, 0.300000, 0.500000, 49.500000, 1, NULL,
+        DATE_SUB(NOW(), INTERVAL 1 DAY), 0),
+       (7, 2, 'SEED-USAGE-0007', 'IMAGE', 'images/generations', 'doubao-seedream-5.0-lite', 200,
+        5100, 0, 0, 0, 1, 0.250000, 0.370000, 49.130000, 1, NULL,
+        DATE_SUB(NOW(), INTERVAL 3 DAY), 0),
+       (8, 2, 'SEED-USAGE-0008', 'VIDEO', 'videos/generations', 'kling-v2.5-turbo', 500,
+        12000, 0, 0, 0, 0, 0.000000, 0.000000, 49.130000, 2, 'content policy rejected',
+        DATE_SUB(NOW(), INTERVAL 4 DAY), 0),
+       (9, 1, 'SEED-USAGE-0009', 'CHAT', 'responses', 'gpt-4o-mini', 200,
+        450, 150, 60, 30, 0, 0.020000, 0.040000, 119.400000, 1, NULL,
+        DATE_SUB(NOW(), INTERVAL 5 DAY), 0),
+       (10, 2, 'SEED-USAGE-0010', 'MUSIC', 'music/generations', 'udio-v3', 200,
+        18000, 0, 0, 0, 1, 0.300000, 0.450000, 48.680000, 2, NULL,
+        DATE_SUB(NOW(), INTERVAL 6 DAY), 0);

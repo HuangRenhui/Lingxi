@@ -94,7 +94,11 @@ public enum ResultCode {
     BILLING_RULE_NOT_FOUND(9104, "计费规则不存在"),
     SUBSCRIPTION_PLAN_KEY_TAKEN(9106, "套餐标识已存在"),
     SENSITIVE_WORD_NOT_FOUND(9107, "敏感词不存在"),
-    CONTENT_SENSITIVE(9108, "内容包含敏感词");
+    CONTENT_SENSITIVE(9108, "内容包含敏感词"),
+
+    /* 用量统计：9201-9299 */
+    USAGE_RECORD_NOT_FOUND(9201, "用量记录不存在"),
+    USAGE_RECORD_NOT_OWNED(9202, "无权查看该用量记录");
 
     private final int code;
     private final String message;

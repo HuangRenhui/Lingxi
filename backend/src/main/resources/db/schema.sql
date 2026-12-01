@@ -1,6 +1,6 @@
 -- 灵犀初始化表结构（MySQL 8.0）
--- 说明：初始化阶段包含已落地模块（B1 用户、B7 任务、AI 应用、API Key、通知、设备、技能、连接器、B8 产物、B3 订单、B4 钱包、B5 订阅、B10 运营配置与用户优惠券）所需表。
--- 其余 B2/B6/B9-B12 表随模块迭代补充，规划见 docs/数据库设计.md。
+-- 说明：初始化阶段包含已落地模块（B1 用户、B7 任务、AI 应用、API Key、通知、设备、技能、连接器、B8 产物、B3 订单、B4 钱包、B5 订阅、B9 用量记录、B10 运营配置与用户优惠券）所需表。
+-- 其余 B2/B6/B11-B12 表随模块迭代补充，规划见 docs/数据库设计.md。
 
 SET NAMES utf8mb4;
 
@@ -395,3 +395,34 @@ CREATE TABLE IF NOT EXISTS moderation_sensitive_word (
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
   COLLATE = utf8mb4_general_ci COMMENT = '内容审核敏感词';
+
+CREATE TABLE IF NOT EXISTS usage_record (
+    id             BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    user_id        BIGINT         NOT NULL COMMENT '调用用户',
+    request_id     VARCHAR(64)    NOT NULL COMMENT '请求幂等键',
+    service        VARCHAR(16)    NOT NULL COMMENT 'CHAT / IMAGE / VIDEO / MUSIC',
+    operation      VARCHAR(64)    NOT NULL COMMENT '接口操作，如 chat/completions',
+    model          VARCHAR(128)   NOT NULL COMMENT '模型标识',
+    status_code    INT            NOT NULL DEFAULT 200 COMMENT '上游返回状态码',
+    duration_ms    INT            NOT NULL DEFAULT 0 COMMENT '耗时（毫秒）',
+    input_tokens   INT            NOT NULL DEFAULT 0 COMMENT '输入 tokens',
+    output_tokens  INT            NOT NULL DEFAULT 0 COMMENT '输出 tokens（含推理 tokens）',
+    cached_tokens  INT            NOT NULL DEFAULT 0 COMMENT '缓存输入 tokens',
+    unit_count     DECIMAL(18, 6) NOT NULL DEFAULT 0 COMMENT '非对话类计费量（张/秒/首）',
+    cost_amount    DECIMAL(18, 6) NOT NULL DEFAULT 0 COMMENT '上游成本（积分口径）',
+    charge_credits DECIMAL(18, 6) NOT NULL DEFAULT 0 COMMENT '用户实际扣减积分',
+    balance_after  DECIMAL(18, 6) NOT NULL DEFAULT 0 COMMENT '扣费后余额',
+    channel_id     BIGINT                  DEFAULT NULL COMMENT '实际命中的渠道 ID',
+    error_message  VARCHAR(255)            DEFAULT NULL COMMENT '失败原因摘要',
+    created_at     DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '调用时间',
+    deleted        TINYINT        NOT NULL DEFAULT 0 COMMENT '逻辑删除：0 正常 / 1 已删除',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_usage_record_request (request_id),
+    KEY idx_usage_record_user_time (user_id, created_at),
+    KEY idx_usage_record_time (created_at),
+    KEY idx_usage_record_model (model),
+    KEY idx_usage_record_service (service),
+    CONSTRAINT fk_usage_record_user FOREIGN KEY (user_id) REFERENCES sys_user (id)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT = '模型调用用量记录';
