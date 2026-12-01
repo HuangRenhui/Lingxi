@@ -135,7 +135,7 @@ export const chatApps = [
   }
 ]
 
-const imageRatios = [
+export const imageRatios = [
   { value: '1:1', w: 22, h: 22 },
   { value: '3:2', w: 26, h: 18 },
   { value: '2:3', w: 18, h: 26 },
@@ -145,7 +145,7 @@ const imageRatios = [
   { value: '3:4', w: 20, h: 26 }
 ]
 
-const videoRatios = [
+export const videoRatios = [
   { value: '16:9', w: 28, h: 16 },
   { value: '9:16', w: 16, h: 28 },
   { value: '1:1', w: 22, h: 22 },
@@ -156,7 +156,7 @@ const videoRatios = [
   { value: '2:3', w: 18, h: 26 }
 ]
 
-const qrStyles = [
+export const qrStyles = [
   '日落',
   '花卉',
   '雪花',

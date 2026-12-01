@@ -1,3 +1,5 @@
+import { imageRatios, qrStyles, videoRatios } from './chatApps'
+
 export const tools = [
   {
     key: 'maestro',
