@@ -14,3 +14,8 @@ export function getWallet() {
 export function listWalletTransactions({ page = 1, size = 100, type } = {}) {
   return request.get('/wallet/transactions', { params: { page, size, type } })
 }
+
+/** 用户兑换码核销，成功后返回最新钱包账户 */
+export function useRedeemCode(code) {
+  return request.post('/redeem-codes/use', { code })
+}
