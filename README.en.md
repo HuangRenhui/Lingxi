@@ -33,13 +33,13 @@ The frontend ships a built-in mock layer, so every page works locally without th
 | Admin console (19 pages, admin login, hidden entry, grouped navigation) | ✅ Frontend done |
 | Admin subscription plans / coupons / redeem codes / billing rules / sensitive words | ✅ Wired to backend APIs |
 | Table pagination, fixed columns, and dark theme | ✅ |
-| Usage statistics (B9) | ✅ Backend APIs done; frontend pending |
+| Usage statistics (B9), reports (B11) | ✅ Backend APIs done; frontend pending |
 | Model gateway (B2) | ⬜ Planned |
 | Scheduler and multi-round agent loop (B7) | ⬜ Planned |
 | Payment callbacks (B6) | ⬜ API implemented, pending integration |
 | Artifacts (B8) | ✅ List / detail / create / update / delete / batch APIs done |
 | Orders (B3), wallet (B4), subscriptions (B5) | ✅ Base APIs done; payment callbacks and balance changes pending |
-| Admin / reports / local channel (B10-B12) | 🟡 Partial backend APIs; frontend demo pages done |
+| Admin / local channel (B10, B12) | 🟡 Partial backend APIs; frontend demo pages done |
 
 Demo account: `admin / Admin@123` (initialization only; change before deployment).
 
@@ -245,7 +245,7 @@ Admin pages are grouped as Overview (dashboard, monitor), Users & Operations (us
 | B8 | Artifacts | Image/video/document outputs and object storage |
 | B9 | Usage | Model calls, tokens, cost aggregation (queries and statistics done) |
 | B10 | Admin | Users, orders, content management |
-| B11 | Reports | Revenue, retention, usage dashboards |
+| B11 | Reports | Revenue, retention, usage dashboards (overview, trends, top lists and distribution done) |
 | B12 | Local browser channel | Device pairing, reverse WebSocket, local execution |
 
 ## API
