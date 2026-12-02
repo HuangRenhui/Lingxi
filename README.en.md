@@ -33,7 +33,7 @@ The frontend ships a built-in mock layer, so every page works locally without th
 | Admin console (19 pages, admin login, hidden entry, grouped navigation) | ✅ Frontend done |
 | Admin subscription plans / coupons / redeem codes / billing rules / sensitive words | ✅ Wired to backend APIs |
 | Table pagination, fixed columns, and dark theme | ✅ |
-| Usage statistics (B9), reports (B11) | ✅ Backend APIs done; frontend pending |
+| Usage statistics (B9), reports (B11) | ✅ Frontend and backend integrated |
 | Model gateway (B2) | ⬜ Planned |
 | Scheduler and multi-round agent loop (B7) | ⬜ Planned |
 | Payment callbacks (B6) | ⬜ API implemented, pending integration |
