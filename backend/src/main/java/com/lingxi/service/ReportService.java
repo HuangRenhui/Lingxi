@@ -1,12 +1,12 @@
 package com.lingxi.service;
 
-import com.lingxi.dto.ReportQuery;
 import com.lingxi.vo.ReportOverviewVO;
 import com.lingxi.vo.ReportShareVO;
 import com.lingxi.vo.ReportTopModelVO;
 import com.lingxi.vo.ReportTopUserVO;
 import com.lingxi.vo.ReportTrendPointVO;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -14,13 +14,13 @@ import java.util.List;
  */
 public interface ReportService {
 
-    ReportOverviewVO overview(ReportQuery query);
+    ReportOverviewVO overview(LocalDate startDate, LocalDate endDate);
 
-    List<ReportTrendPointVO> trend(ReportQuery query);
+    List<ReportTrendPointVO> trend(LocalDate startDate, LocalDate endDate, String granularity);
 
-    List<ReportTopModelVO> topModels(ReportQuery query);
+    List<ReportTopModelVO> topModels(LocalDate startDate, LocalDate endDate, Integer limit);
 
-    List<ReportTopUserVO> topUsers(ReportQuery query);
+    List<ReportTopUserVO> topUsers(LocalDate startDate, LocalDate endDate, Integer limit);
 
-    List<ReportShareVO> distribution(ReportQuery query);
+    List<ReportShareVO> distribution(LocalDate startDate, LocalDate endDate, String dimension);
 }

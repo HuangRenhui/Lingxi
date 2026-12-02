@@ -3,10 +3,126 @@ package com.lingxi.mapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.lingxi.entity.UsageRecord;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
 
 /**
- * 用量记录 Mapper，基础数据操作由 MyBatis-Plus 提供。
+ * 用量记录 Mapper。
+ *
+ * <p>列表查询走 MyBatis-Plus 条件构造器；汇总、趋势与占比是聚合 SQL，
+ * 统一放在 Mapper 中，避免在 Service 层拼列名与函数。</p>
  */
 @Mapper
 public interface UsageRecordMapper extends BaseMapper<UsageRecord> {
+
+    /**
+     * 用量汇总。成功口径为状态码 200-299；成本统计全部调用。
+     */
+    @Select({"<script>",
+            "SELECT COUNT(*) AS total_requests,",
+            "COALESCE(SUM(CASE WHEN status_code BETWEEN 200 AND 299 THEN 1 ELSE 0 END), 0) AS success_requests,",
+            "COALESCE(SUM(CASE WHEN status_code BETWEEN 200 AND 299 THEN charge_credits ELSE 0 END), 0) AS total_credits,",
+            "COALESCE(SUM(cost_amount), 0) AS total_cost,",
+            "COALESCE(AVG(CASE WHEN status_code BETWEEN 200 AND 299 THEN duration_ms END), 0) AS avg_duration_ms,",
+            "COALESCE(SUM(CASE WHEN status_code BETWEEN 200 AND 299 THEN input_tokens ELSE 0 END), 0) AS input_tokens,",
+            "COALESCE(SUM(CASE WHEN status_code BETWEEN 200 AND 299 THEN output_tokens ELSE 0 END), 0) AS output_tokens,",
+            "COALESCE(SUM(CASE WHEN status_code BETWEEN 200 AND 299 THEN cached_tokens ELSE 0 END), 0) AS cached_tokens",
+            "FROM usage_record",
+            "WHERE deleted = 0",
+            "<if test='userId != null'> AND user_id = #{userId}</if>",
+            "<if test='service != null'> AND service = #{service}</if>",
+            "<if test='operation != null'> AND operation = #{operation}</if>",
+            "<if test='model != null'> AND model = #{model}</if>",
+            "<if test='statusCode != null'> AND status_code = #{statusCode}</if>",
+            "<if test='start != null'> AND created_at &gt;= #{start}</if>",
+            "<if test='endExclusive != null'> AND created_at &lt; #{endExclusive}</if>",
+            "<if test='keywordLike != null'>",
+            "  AND (operation LIKE CONCAT('%', #{keywordLike}, '%')",
+            "       OR model LIKE CONCAT('%', #{keywordLike}, '%')",
+            "       <if test='userIds != null and userIds.size() > 0'>",
+            "       OR user_id IN <foreach collection='userIds' item='id' open='(' separator=',' close=')'>#{id}</foreach>",
+            "       </if>)",
+            "</if>",
+            "</script>"})
+    Map<String, Object> selectSummary(@Param("userId") Long userId,
+                                      @Param("service") String service,
+                                      @Param("operation") String operation,
+                                      @Param("model") String model,
+                                      @Param("statusCode") Integer statusCode,
+                                      @Param("start") LocalDateTime start,
+                                      @Param("endExclusive") LocalDateTime endExclusive,
+                                      @Param("keywordLike") String keywordLike,
+                                      @Param("userIds") List<Long> userIds);
+
+    /**
+     * 按日用量趋势。
+     */
+    @Select({"<script>",
+            "SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS period,",
+            "COUNT(*) AS requests,",
+            "COALESCE(SUM(CASE WHEN status_code BETWEEN 200 AND 299 THEN charge_credits ELSE 0 END), 0) AS credits",
+            "FROM usage_record",
+            "WHERE deleted = 0",
+            "<if test='userId != null'> AND user_id = #{userId}</if>",
+            "<if test='service != null'> AND service = #{service}</if>",
+            "<if test='operation != null'> AND operation = #{operation}</if>",
+            "<if test='model != null'> AND model = #{model}</if>",
+            "<if test='statusCode != null'> AND status_code = #{statusCode}</if>",
+            "<if test='start != null'> AND created_at &gt;= #{start}</if>",
+            "<if test='endExclusive != null'> AND created_at &lt; #{endExclusive}</if>",
+            "<if test='keywordLike != null'>",
+            "  AND (operation LIKE CONCAT('%', #{keywordLike}, '%')",
+            "       OR model LIKE CONCAT('%', #{keywordLike}, '%')",
+            "       <if test='userIds != null and userIds.size() > 0'>",
+            "       OR user_id IN <foreach collection='userIds' item='id' open='(' separator=',' close=')'>#{id}</foreach>",
+            "       </if>)",
+            "</if>",
+            "GROUP BY period ORDER BY period",
+            "</script>"})
+    List<Map<String, Object>> selectTrend(@Param("userId") Long userId,
+                                          @Param("service") String service,
+                                          @Param("operation") String operation,
+                                          @Param("model") String model,
+                                          @Param("statusCode") Integer statusCode,
+                                          @Param("start") LocalDateTime start,
+                                          @Param("endExclusive") LocalDateTime endExclusive,
+                                          @Param("keywordLike") String keywordLike,
+                                          @Param("userIds") List<Long> userIds);
+
+    /**
+     * 按服务类型汇总调用次数。
+     */
+    @Select({"<script>",
+            "SELECT service AS service, COUNT(*) AS record_count",
+            "FROM usage_record",
+            "WHERE deleted = 0",
+            "<if test='userId != null'> AND user_id = #{userId}</if>",
+            "<if test='service != null'> AND service = #{service}</if>",
+            "<if test='operation != null'> AND operation = #{operation}</if>",
+            "<if test='model != null'> AND model = #{model}</if>",
+            "<if test='statusCode != null'> AND status_code = #{statusCode}</if>",
+            "<if test='start != null'> AND created_at &gt;= #{start}</if>",
+            "<if test='endExclusive != null'> AND created_at &lt; #{endExclusive}</if>",
+            "<if test='keywordLike != null'>",
+            "  AND (operation LIKE CONCAT('%', #{keywordLike}, '%')",
+            "       OR model LIKE CONCAT('%', #{keywordLike}, '%')",
+            "       <if test='userIds != null and userIds.size() > 0'>",
+            "       OR user_id IN <foreach collection='userIds' item='id' open='(' separator=',' close=')'>#{id}</foreach>",
+            "       </if>)",
+            "</if>",
+            "GROUP BY service ORDER BY service",
+            "</script>"})
+    List<Map<String, Object>> selectServiceShare(@Param("userId") Long userId,
+                                                 @Param("service") String service,
+                                                 @Param("operation") String operation,
+                                                 @Param("model") String model,
+                                                 @Param("statusCode") Integer statusCode,
+                                                 @Param("start") LocalDateTime start,
+                                                 @Param("endExclusive") LocalDateTime endExclusive,
+                                                 @Param("keywordLike") String keywordLike,
+                                                 @Param("userIds") List<Long> userIds);
 }

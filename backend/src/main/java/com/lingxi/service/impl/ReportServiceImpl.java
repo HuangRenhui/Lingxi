@@ -1,17 +1,12 @@
 package com.lingxi.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.lingxi.common.BusinessException;
 import com.lingxi.common.ResultCode;
-import com.lingxi.dto.ReportQuery;
-import com.lingxi.entity.BizOrder;
 import com.lingxi.entity.SysUser;
-import com.lingxi.entity.UsageRecord;
 import com.lingxi.entity.UserSubscription;
-import com.lingxi.mapper.BizOrderMapper;
+import com.lingxi.mapper.ReportMapper;
 import com.lingxi.mapper.SysUserMapper;
-import com.lingxi.mapper.UsageRecordMapper;
 import com.lingxi.mapper.UserSubscriptionMapper;
 import com.lingxi.security.SecurityUtils;
 import com.lingxi.service.ReportService;
@@ -30,7 +25,6 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -52,51 +46,33 @@ public class ReportServiceImpl implements ReportService {
     private static final int MAX_LIMIT = 50;
     private static final int DEFAULT_DAYS = 29;
 
-    private final BizOrderMapper orderMapper;
-    private final UsageRecordMapper usageRecordMapper;
+    private final ReportMapper reportMapper;
     private final SysUserMapper sysUserMapper;
     private final UserSubscriptionMapper userSubscriptionMapper;
 
     @Override
-    public ReportOverviewVO overview(ReportQuery query) {
+    public ReportOverviewVO overview(LocalDate startDate, LocalDate endDate) {
         requireAdmin();
-        Range range = resolveRange(query);
+        Range range = resolveRange(startDate, endDate);
 
-        Map<String, Object> revenueRow = first(orderMapper.selectMaps(new QueryWrapper<BizOrder>()
-                .select("COALESCE(SUM(amount), 0) AS revenue", "COUNT(*) AS paid_orders")
-                .in("status", "PAID", "REFUNDING")
-                .ge("paid_at", range.startTime)
-                .lt("paid_at", range.endExclusive)));
-        Long orderCount = orderMapper.selectCount(new LambdaQueryWrapper<BizOrder>()
-                .ge(BizOrder::getCreatedAt, range.startTime)
-                .lt(BizOrder::getCreatedAt, range.endExclusive));
-        Long newUsers = sysUserMapper.selectCount(new LambdaQueryWrapper<SysUser>()
-                .ge(SysUser::getCreatedAt, range.startTime)
-                .lt(SysUser::getCreatedAt, range.endExclusive));
-        Long totalUsers = sysUserMapper.selectCount(new LambdaQueryWrapper<>());
-        Long activeSubscriptions = userSubscriptionMapper.selectCount(
-                new LambdaQueryWrapper<UserSubscription>()
-                        .eq(UserSubscription::getActiveFlag, 1));
-
-        Map<String, Object> usageRow = first(usageRecordMapper.selectMaps(new QueryWrapper<UsageRecord>()
-                .select("COUNT(*) AS requests",
-                        "COUNT(DISTINCT user_id) AS active_users",
-                        "COALESCE(SUM(CASE WHEN status_code BETWEEN 200 AND 299 THEN charge_credits ELSE 0 END), 0) AS credits",
-                        "COALESCE(SUM(cost_amount), 0) AS cost")
-                .ge("created_at", range.startTime)
-                .lt("created_at", range.endExclusive)));
+        Map<String, Object> orderRow = reportMapper.selectOrderOverview(
+                range.startTime, range.endExclusive);
+        Map<String, Object> userRow = reportMapper.selectUserOverview(
+                range.startTime, range.endExclusive);
+        Map<String, Object> usageRow = reportMapper.selectUsageOverview(
+                range.startTime, range.endExclusive);
 
         ReportOverviewVO vo = new ReportOverviewVO();
-        BigDecimal revenue = money(revenueRow, "revenue");
-        long paidOrders = longValue(revenueRow, "paid_orders");
+        BigDecimal revenue = money(orderRow, "revenue");
+        long paidOrders = longValue(orderRow, "paid_orders");
         vo.setRevenue(revenue);
-        vo.setOrderCount(orderCount == null ? 0 : orderCount);
+        vo.setOrderCount(longValue(orderRow, "order_count"));
         vo.setPaidOrderCount(paidOrders);
         vo.setAverageOrderAmount(paidOrders == 0
                 ? BigDecimal.ZERO.setScale(6, RoundingMode.HALF_UP)
                 : revenue.divide(BigDecimal.valueOf(paidOrders), 6, RoundingMode.HALF_UP));
-        vo.setNewUsers(newUsers == null ? 0 : newUsers);
-        vo.setTotalUsers(totalUsers == null ? 0 : totalUsers);
+        vo.setNewUsers(longValue(userRow, "new_users"));
+        vo.setTotalUsers(longValue(userRow, "total_users"));
         vo.setActiveUsers(longValue(usageRow, "active_users"));
         vo.setUsageRequests(longValue(usageRow, "requests"));
         BigDecimal credits = money(usageRow, "credits");
@@ -104,81 +80,50 @@ public class ReportServiceImpl implements ReportService {
         vo.setUsageCredits(credits);
         vo.setUsageCost(cost);
         vo.setGrossMargin(grossMargin(credits, cost));
-        vo.setActiveSubscriptions(activeSubscriptions == null ? 0 : activeSubscriptions);
+        vo.setActiveSubscriptions(longValue(userRow, "active_subscriptions"));
         return vo;
     }
 
     @Override
-    public List<ReportTrendPointVO> trend(ReportQuery query) {
+    public List<ReportTrendPointVO> trend(LocalDate startDate, LocalDate endDate, String granularity) {
         requireAdmin();
-        Range range = resolveRange(query);
-        String format = periodFormat(query == null ? null : query.getGranularity());
+        Range range = resolveRange(startDate, endDate);
+        String format = periodFormat(granularity);
         Map<String, ReportTrendPointVO> points = new TreeMap<>();
 
-        List<Map<String, Object>> orderRows = orderMapper.selectMaps(new QueryWrapper<BizOrder>()
-                .select("DATE_FORMAT(created_at, '" + format + "') AS period", "COUNT(*) AS orders")
-                .ge("created_at", range.startTime)
-                .lt("created_at", range.endExclusive)
-                .groupBy("period"));
-        for (Map<String, Object> row : orderRows) {
+        for (Map<String, Object> row : reportMapper.selectCreatedOrderTrend(
+                range.startTime, range.endExclusive, format)) {
             point(points, text(row, "period")).setOrders(longValue(row, "orders"));
         }
-
-        List<Map<String, Object>> paidRows = orderMapper.selectMaps(new QueryWrapper<BizOrder>()
-                .select("DATE_FORMAT(paid_at, '" + format + "') AS period",
-                        "COALESCE(SUM(amount), 0) AS revenue",
-                        "COUNT(*) AS paid_orders")
-                .in("status", "PAID", "REFUNDING")
-                .ge("paid_at", range.startTime)
-                .lt("paid_at", range.endExclusive)
-                .groupBy("period"));
-        for (Map<String, Object> row : paidRows) {
+        for (Map<String, Object> row : reportMapper.selectPaidOrderTrend(
+                range.startTime, range.endExclusive, format)) {
             ReportTrendPointVO point = point(points, text(row, "period"));
             point.setRevenue(money(row, "revenue"));
             point.setPaidOrders(longValue(row, "paid_orders"));
         }
-
-        List<Map<String, Object>> usageRows = usageRecordMapper.selectMaps(new QueryWrapper<UsageRecord>()
-                .select("DATE_FORMAT(created_at, '" + format + "') AS period",
-                        "COUNT(*) AS requests",
-                        "COALESCE(SUM(CASE WHEN status_code BETWEEN 200 AND 299 THEN charge_credits ELSE 0 END), 0) AS credits")
-                .ge("created_at", range.startTime)
-                .lt("created_at", range.endExclusive)
-                .groupBy("period"));
-        for (Map<String, Object> row : usageRows) {
+        for (Map<String, Object> row : reportMapper.selectUsageTrend(
+                range.startTime, range.endExclusive, format)) {
             ReportTrendPointVO point = point(points, text(row, "period"));
             point.setRequests(longValue(row, "requests"));
             point.setCredits(money(row, "credits"));
         }
-
-        List<Map<String, Object>> userRows = sysUserMapper.selectMaps(new QueryWrapper<SysUser>()
-                .select("DATE_FORMAT(created_at, '" + format + "') AS period", "COUNT(*) AS new_users")
-                .ge("created_at", range.startTime)
-                .lt("created_at", range.endExclusive)
-                .groupBy("period"));
-        for (Map<String, Object> row : userRows) {
+        for (Map<String, Object> row : reportMapper.selectNewUserTrend(
+                range.startTime, range.endExclusive, format)) {
             point(points, text(row, "period")).setNewUsers(longValue(row, "new_users"));
         }
         return new ArrayList<>(points.values());
     }
 
     @Override
-    public List<ReportTopModelVO> topModels(ReportQuery query) {
+    public List<ReportTopModelVO> topModels(LocalDate startDate, LocalDate endDate, Integer limit) {
         requireAdmin();
-        Range range = resolveRange(query);
-        int limit = resolveLimit(query);
-        long totalRequests = countUsage(range);
+        Range range = resolveRange(startDate, endDate);
+        int top = resolveLimit(limit);
+        long totalRequests = longValue(reportMapper.selectUsageCount(
+                range.startTime, range.endExclusive), "total_requests");
 
-        List<Map<String, Object>> rows = usageRecordMapper.selectMaps(new QueryWrapper<UsageRecord>()
-                .select("model AS model",
-                        "COUNT(*) AS requests",
-                        "COALESCE(SUM(CASE WHEN status_code BETWEEN 200 AND 299 THEN charge_credits ELSE 0 END), 0) AS credits",
-                        "COALESCE(SUM(cost_amount), 0) AS cost")
-                .ge("created_at", range.startTime)
-                .lt("created_at", range.endExclusive)
-                .groupBy("model")
-                .orderByDesc("requests")
-                .last("LIMIT " + limit));
+        List<Map<String, Object>> rows = reportMapper.selectTopModels(
+                range.startTime, range.endExclusive, top);
         List<ReportTopModelVO> result = new ArrayList<>(rows.size());
         for (Map<String, Object> row : rows) {
             ReportTopModelVO vo = new ReportTopModelVO();
@@ -193,21 +138,13 @@ public class ReportServiceImpl implements ReportService {
     }
 
     @Override
-    public List<ReportTopUserVO> topUsers(ReportQuery query) {
+    public List<ReportTopUserVO> topUsers(LocalDate startDate, LocalDate endDate, Integer limit) {
         requireAdmin();
-        Range range = resolveRange(query);
-        int limit = resolveLimit(query);
+        Range range = resolveRange(startDate, endDate);
+        int top = resolveLimit(limit);
 
-        List<Map<String, Object>> rows = usageRecordMapper.selectMaps(new QueryWrapper<UsageRecord>()
-                .select("user_id",
-                        "COUNT(*) AS requests",
-                        "COALESCE(SUM(CASE WHEN status_code BETWEEN 200 AND 299 THEN charge_credits ELSE 0 END), 0) AS credits",
-                        "COALESCE(SUM(cost_amount), 0) AS cost")
-                .ge("created_at", range.startTime)
-                .lt("created_at", range.endExclusive)
-                .groupBy("user_id")
-                .orderByDesc("credits")
-                .last("LIMIT " + limit));
+        List<Map<String, Object>> rows = reportMapper.selectTopUsers(
+                range.startTime, range.endExclusive, top);
         if (rows.isEmpty()) {
             return Collections.emptyList();
         }
@@ -227,7 +164,9 @@ public class ReportServiceImpl implements ReportService {
                         .eq(UserSubscription::getActiveFlag, 1))
                         .stream()
                         .collect(Collectors.toMap(UserSubscription::getUserId,
-                                UserSubscription::getPlanName, (left, right) -> left));
+                                subscription -> StringUtils.hasText(subscription.getPlanName())
+                                        ? subscription.getPlanName() : "—",
+                                (left, right) -> left));
 
         List<ReportTopUserVO> result = new ArrayList<>(rows.size());
         for (Map<String, Object> row : rows) {
@@ -248,22 +187,16 @@ public class ReportServiceImpl implements ReportService {
     }
 
     @Override
-    public List<ReportShareVO> distribution(ReportQuery query) {
+    public List<ReportShareVO> distribution(LocalDate startDate, LocalDate endDate, String dimension) {
         requireAdmin();
-        Range range = resolveRange(query);
-        String dimension = resolveDimension(query == null ? null : query.getDimension());
-        if ("plan".equals(dimension)) {
+        Range range = resolveRange(startDate, endDate);
+        String resolved = resolveDimension(dimension);
+        if ("plan".equals(resolved)) {
             return planDistribution();
         }
 
-        List<Map<String, Object>> rows = usageRecordMapper.selectMaps(new QueryWrapper<UsageRecord>()
-                .select("service AS name",
-                        "COUNT(*) AS record_count",
-                        "COALESCE(SUM(CASE WHEN status_code BETWEEN 200 AND 299 THEN charge_credits ELSE 0 END), 0) AS credits")
-                .ge("created_at", range.startTime)
-                .lt("created_at", range.endExclusive)
-                .groupBy("service")
-                .orderByDesc("record_count"));
+        List<Map<String, Object>> rows = reportMapper.selectServiceDistribution(
+                range.startTime, range.endExclusive);
         long total = rows.stream().mapToLong(row -> longValue(row, "record_count")).sum();
         List<ReportShareVO> result = new ArrayList<>(rows.size());
         for (Map<String, Object> row : rows) {
@@ -278,35 +211,24 @@ public class ReportServiceImpl implements ReportService {
     }
 
     private List<ReportShareVO> planDistribution() {
-        List<UserSubscription> subscriptions = userSubscriptionMapper.selectList(
-                new LambdaQueryWrapper<UserSubscription>()
-                        .select(UserSubscription::getPlanName)
-                        .eq(UserSubscription::getActiveFlag, 1));
-        Map<String, Long> counts = new LinkedHashMap<>();
-        for (UserSubscription subscription : subscriptions) {
-            String name = StringUtils.hasText(subscription.getPlanName())
-                    ? subscription.getPlanName() : "—";
-            counts.merge(name, 1L, Long::sum);
+        List<Map<String, Object>> rows = reportMapper.selectPlanDistribution();
+        long total = rows.stream().mapToLong(row -> longValue(row, "record_count")).sum();
+        Map<String, ReportShareVO> merged = new LinkedHashMap<>();
+        for (Map<String, Object> row : rows) {
+            String name = text(row, "name");
+            String planName = StringUtils.hasText(name) ? name : "—";
+            ReportShareVO vo = merged.computeIfAbsent(planName, key -> {
+                ReportShareVO item = new ReportShareVO();
+                item.setName(key);
+                item.setCredits(BigDecimal.ZERO.setScale(6, RoundingMode.HALF_UP));
+                return item;
+            });
+            vo.setCount(vo.getCount() + longValue(row, "record_count"));
         }
-        long total = counts.values().stream().mapToLong(Long::longValue).sum();
-        return counts.entrySet().stream()
-                .sorted(Map.Entry.<String, Long>comparingByValue(Comparator.reverseOrder()))
-                .map(entry -> {
-                    ReportShareVO vo = new ReportShareVO();
-                    vo.setName(entry.getKey());
-                    vo.setCount(entry.getValue());
-                    vo.setCredits(BigDecimal.ZERO.setScale(6, RoundingMode.HALF_UP));
-                    vo.setPercent(percent(entry.getValue(), total));
-                    return vo;
-                })
-                .collect(Collectors.toList());
-    }
-
-    private long countUsage(Range range) {
-        Long count = usageRecordMapper.selectCount(new LambdaQueryWrapper<UsageRecord>()
-                .ge(UsageRecord::getCreatedAt, range.startTime)
-                .lt(UsageRecord::getCreatedAt, range.endExclusive));
-        return count == null ? 0 : count;
+        for (ReportShareVO vo : merged.values()) {
+            vo.setPercent(percent(vo.getCount(), total));
+        }
+        return new ArrayList<>(merged.values());
     }
 
     private ReportTrendPointVO point(Map<String, ReportTrendPointVO> points, String period) {
@@ -319,22 +241,21 @@ public class ReportServiceImpl implements ReportService {
         });
     }
 
-    private Range resolveRange(ReportQuery query) {
-        ReportQuery source = query == null ? new ReportQuery() : query;
-        LocalDate end = source.getEndDate() == null ? LocalDate.now() : source.getEndDate();
-        LocalDate start = source.getStartDate() == null ? end.minusDays(DEFAULT_DAYS) : source.getStartDate();
+    private Range resolveRange(LocalDate startDate, LocalDate endDate) {
+        LocalDate end = endDate == null ? LocalDate.now() : endDate;
+        LocalDate start = startDate == null ? end.minusDays(DEFAULT_DAYS) : startDate;
         if (start.isAfter(end)) {
             throw new BusinessException(ResultCode.PARAM_ERROR);
         }
         return new Range(start.atStartOfDay(), end.plusDays(1).atStartOfDay());
     }
 
-    private int resolveLimit(ReportQuery query) {
-        int limit = query == null || query.getLimit() == null ? DEFAULT_LIMIT : query.getLimit();
-        if (limit < 1 || limit > MAX_LIMIT) {
+    private int resolveLimit(Integer limit) {
+        int value = limit == null ? DEFAULT_LIMIT : limit;
+        if (value < 1 || value > MAX_LIMIT) {
             throw new BusinessException(ResultCode.PARAM_ERROR);
         }
-        return limit;
+        return value;
     }
 
     private String periodFormat(String granularity) {
@@ -382,10 +303,6 @@ public class ReportServiceImpl implements ReportService {
         if (!"ADMIN".equals(SecurityUtils.getLoginUser().getRole())) {
             throw new BusinessException(ResultCode.ADMIN_REQUIRED);
         }
-    }
-
-    private Map<String, Object> first(List<Map<String, Object>> rows) {
-        return rows == null || rows.isEmpty() ? Collections.emptyMap() : rows.get(0);
     }
 
     private String text(Map<String, Object> row, String key) {

@@ -1,7 +1,6 @@
 package com.lingxi.controller;
 
 import com.lingxi.common.Result;
-import com.lingxi.dto.UsageQuery;
 import com.lingxi.service.UsageService;
 import com.lingxi.vo.PageResult;
 import com.lingxi.vo.UsageRecordVO;
@@ -9,11 +8,14 @@ import com.lingxi.vo.UsageStatsVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.time.LocalDate;
 
 /**
  * 用户用量统计接口。
@@ -33,10 +35,20 @@ public class UsageController {
      */
     @GetMapping
     @Operation(summary = "我的用量记录")
-    public Result<PageResult<UsageRecordVO>> list(@RequestParam(defaultValue = "1") int page,
-                                                  @RequestParam(defaultValue = "20") int size,
-                                                  UsageQuery query) {
-        return Result.success(usageService.listMine(page, size, query));
+    public Result<PageResult<UsageRecordVO>> list(
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) String service,
+            @RequestParam(required = false) String operation,
+            @RequestParam(required = false) String model,
+            @RequestParam(required = false) Integer statusCode,
+            @RequestParam(required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+            @RequestParam(required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
+            @RequestParam(required = false) String keyword) {
+        return Result.success(usageService.listMine(page, size, service, operation, model,
+                statusCode, startDate, endDate, keyword));
     }
 
     /**
@@ -44,8 +56,18 @@ public class UsageController {
      */
     @GetMapping("/stats")
     @Operation(summary = "我的用量统计")
-    public Result<UsageStatsVO> stats(UsageQuery query) {
-        return Result.success(usageService.statsMine(query));
+    public Result<UsageStatsVO> stats(
+            @RequestParam(required = false) String service,
+            @RequestParam(required = false) String operation,
+            @RequestParam(required = false) String model,
+            @RequestParam(required = false) Integer statusCode,
+            @RequestParam(required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+            @RequestParam(required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
+            @RequestParam(required = false) String keyword) {
+        return Result.success(usageService.statsMine(service, operation, model,
+                statusCode, startDate, endDate, keyword));
     }
 
     /**

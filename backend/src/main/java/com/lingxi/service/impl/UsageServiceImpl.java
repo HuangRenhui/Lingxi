@@ -1,11 +1,9 @@
 package com.lingxi.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.lingxi.common.BusinessException;
 import com.lingxi.common.ResultCode;
-import com.lingxi.dto.UsageQuery;
 import com.lingxi.dto.UsageRecordCreateRequest;
 import com.lingxi.entity.SysUser;
 import com.lingxi.entity.UsageRecord;
@@ -24,6 +22,7 @@ import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -55,8 +54,11 @@ public class UsageServiceImpl implements UsageService {
     private final SysUserMapper sysUserMapper;
 
     @Override
-    public PageResult<UsageRecordVO> listMine(int page, int size, UsageQuery query) {
-        ResolvedQuery resolved = resolve(query, false);
+    public PageResult<UsageRecordVO> listMine(int page, int size, String service, String operation,
+                                              String model, Integer statusCode, LocalDate startDate,
+                                              LocalDate endDate, String keyword) {
+        ResolvedQuery resolved = resolve(service, operation, model, statusCode,
+                startDate, endDate, keyword, false);
         Page<UsageRecord> result = usageRecordMapper.selectPage(
                 newPage(page, size), listWrapper(resolved, SecurityUtils.getUserId()));
         List<UsageRecordVO> records = result.getRecords().stream()
@@ -75,14 +77,19 @@ public class UsageServiceImpl implements UsageService {
     }
 
     @Override
-    public UsageStatsVO statsMine(UsageQuery query) {
-        return buildStats(resolve(query, false), SecurityUtils.getUserId());
+    public UsageStatsVO statsMine(String service, String operation, String model, Integer statusCode,
+                                  LocalDate startDate, LocalDate endDate, String keyword) {
+        return buildStats(resolve(service, operation, model, statusCode,
+                startDate, endDate, keyword, false), SecurityUtils.getUserId());
     }
 
     @Override
-    public PageResult<UsageRecordVO> listAll(int page, int size, UsageQuery query) {
+    public PageResult<UsageRecordVO> listAll(int page, int size, String service, String operation,
+                                             String model, Integer statusCode, LocalDate startDate,
+                                             LocalDate endDate, String keyword) {
         requireAdmin();
-        ResolvedQuery resolved = resolve(query, true);
+        ResolvedQuery resolved = resolve(service, operation, model, statusCode,
+                startDate, endDate, keyword, true);
         Page<UsageRecord> result = usageRecordMapper.selectPage(
                 newPage(page, size), listWrapper(resolved, null));
         Map<Long, SysUser> users = loadUsers(result.getRecords());
@@ -100,9 +107,11 @@ public class UsageServiceImpl implements UsageService {
     }
 
     @Override
-    public UsageStatsVO statsAll(UsageQuery query) {
+    public UsageStatsVO statsAll(String service, String operation, String model, Integer statusCode,
+                                 LocalDate startDate, LocalDate endDate, String keyword) {
         requireAdmin();
-        return buildStats(resolve(query, true), null);
+        return buildStats(resolve(service, operation, model, statusCode,
+                startDate, endDate, keyword, true), null);
     }
 
     @Override
@@ -175,29 +184,28 @@ public class UsageServiceImpl implements UsageService {
     /**
      * 归一化筛选条件，非法输入统一按参数错误返回。
      */
-    private ResolvedQuery resolve(UsageQuery query, boolean admin) {
-        UsageQuery source = query == null ? new UsageQuery() : query;
+    private ResolvedQuery resolve(String service, String operation, String model, Integer statusCode,
+                                  LocalDate startDate, LocalDate endDate, String keyword,
+                                  boolean admin) {
         ResolvedQuery resolved = new ResolvedQuery();
-        resolved.service = normalizeService(source.getService());
-        resolved.operation = trimToNull(source.getOperation());
-        resolved.model = trimToNull(source.getModel());
-        resolved.statusCode = source.getStatusCode();
+        resolved.service = normalizeService(service);
+        resolved.operation = trimToNull(operation);
+        resolved.model = trimToNull(model);
+        resolved.statusCode = statusCode;
         if (resolved.statusCode != null
                 && (resolved.statusCode < 100 || resolved.statusCode > 599)) {
             throw new BusinessException(ResultCode.PARAM_ERROR);
         }
-        if (source.getStartDate() != null && source.getEndDate() != null
-                && source.getStartDate().isAfter(source.getEndDate())) {
+        if (startDate != null && endDate != null && startDate.isAfter(endDate)) {
             throw new BusinessException(ResultCode.PARAM_ERROR);
         }
-        resolved.start = source.getStartDate() == null ? null : source.getStartDate().atStartOfDay();
-        resolved.endExclusive = source.getEndDate() == null
-                ? null : source.getEndDate().plusDays(1).atStartOfDay();
-        String keyword = trimToNull(source.getKeyword());
-        if (keyword != null) {
-            resolved.keywordLike = escapeLike(keyword);
+        resolved.start = startDate == null ? null : startDate.atStartOfDay();
+        resolved.endExclusive = endDate == null ? null : endDate.plusDays(1).atStartOfDay();
+        String keywordFilter = trimToNull(keyword);
+        if (keywordFilter != null) {
+            resolved.keywordLike = escapeLike(keywordFilter);
             if (admin) {
-                resolved.userIds = findUserIds(keyword);
+                resolved.userIds = findUserIds(keywordFilter);
             }
         }
         return resolved;
@@ -205,13 +213,6 @@ public class UsageServiceImpl implements UsageService {
 
     private LambdaQueryWrapper<UsageRecord> listWrapper(ResolvedQuery resolved, Long userId) {
         LambdaQueryWrapper<UsageRecord> wrapper = new LambdaQueryWrapper<>();
-        applyFilters(wrapper, resolved, userId);
-        wrapper.orderByDesc(UsageRecord::getCreatedAt).orderByDesc(UsageRecord::getId);
-        return wrapper;
-    }
-
-    private void applyFilters(LambdaQueryWrapper<UsageRecord> wrapper,
-                              ResolvedQuery resolved, Long userId) {
         wrapper.eq(userId != null, UsageRecord::getUserId, userId)
                 .eq(resolved.service != null, UsageRecord::getService, resolved.service)
                 .eq(resolved.operation != null, UsageRecord::getOperation, resolved.operation)
@@ -229,43 +230,15 @@ public class UsageServiceImpl implements UsageService {
                         .like(UsageRecord::getModel, resolved.keywordLike);
             });
         }
-    }
-
-    private QueryWrapper<UsageRecord> aggregateWrapper(ResolvedQuery resolved, Long userId) {
-        QueryWrapper<UsageRecord> wrapper = new QueryWrapper<>();
-        wrapper.eq(userId != null, "user_id", userId)
-                .eq(resolved.service != null, "service", resolved.service)
-                .eq(resolved.operation != null, "operation", resolved.operation)
-                .eq(resolved.model != null, "model", resolved.model)
-                .eq(resolved.statusCode != null, "status_code", resolved.statusCode)
-                .ge(resolved.start != null, "created_at", resolved.start)
-                .lt(resolved.endExclusive != null, "created_at", resolved.endExclusive);
-        if (resolved.keywordLike != null) {
-            wrapper.and(inner -> {
-                if (resolved.userIds != null && !resolved.userIds.isEmpty()) {
-                    inner.in("user_id", resolved.userIds).or();
-                }
-                inner.like("operation", resolved.keywordLike)
-                        .or()
-                        .like("model", resolved.keywordLike);
-            });
-        }
+        wrapper.orderByDesc(UsageRecord::getCreatedAt).orderByDesc(UsageRecord::getId);
         return wrapper;
     }
 
     private UsageStatsVO buildStats(ResolvedQuery resolved, Long userId) {
         UsageStatsVO stats = new UsageStatsVO();
-        QueryWrapper<UsageRecord> aggregate = aggregateWrapper(resolved, userId)
-                .select("COUNT(*) AS total_requests",
-                        "COALESCE(SUM(CASE WHEN status_code BETWEEN 200 AND 299 THEN 1 ELSE 0 END), 0) AS success_requests",
-                        "COALESCE(SUM(CASE WHEN status_code BETWEEN 200 AND 299 THEN charge_credits ELSE 0 END), 0) AS total_credits",
-                        "COALESCE(SUM(cost_amount), 0) AS total_cost",
-                        "COALESCE(AVG(CASE WHEN status_code BETWEEN 200 AND 299 THEN duration_ms END), 0) AS avg_duration_ms",
-                        "COALESCE(SUM(CASE WHEN status_code BETWEEN 200 AND 299 THEN input_tokens ELSE 0 END), 0) AS input_tokens",
-                        "COALESCE(SUM(CASE WHEN status_code BETWEEN 200 AND 299 THEN output_tokens ELSE 0 END), 0) AS output_tokens",
-                        "COALESCE(SUM(CASE WHEN status_code BETWEEN 200 AND 299 THEN cached_tokens ELSE 0 END), 0) AS cached_tokens");
-        List<Map<String, Object>> rows = usageRecordMapper.selectMaps(aggregate);
-        Map<String, Object> row = rows.isEmpty() ? Collections.emptyMap() : rows.get(0);
+        Map<String, Object> row = usageRecordMapper.selectSummary(userId, resolved.service,
+                resolved.operation, resolved.model, resolved.statusCode, resolved.start,
+                resolved.endExclusive, resolved.keywordLike, resolved.userIds);
 
         long total = longValue(row, "total_requests");
         long success = longValue(row, "success_requests");
@@ -288,16 +261,13 @@ public class UsageServiceImpl implements UsageService {
     }
 
     private List<UsageStatsVO.TrendPoint> buildTrend(ResolvedQuery resolved, Long userId) {
-        QueryWrapper<UsageRecord> wrapper = aggregateWrapper(resolved, userId)
-                .select("DATE_FORMAT(created_at, '%Y-%m-%d') AS period",
-                        "COUNT(*) AS requests",
-                        "COALESCE(SUM(CASE WHEN status_code BETWEEN 200 AND 299 THEN charge_credits ELSE 0 END), 0) AS credits")
-                .groupBy("period")
-                .orderByAsc("period");
+        List<Map<String, Object>> rows = usageRecordMapper.selectTrend(userId, resolved.service,
+                resolved.operation, resolved.model, resolved.statusCode, resolved.start,
+                resolved.endExclusive, resolved.keywordLike, resolved.userIds);
         List<UsageStatsVO.TrendPoint> points = new ArrayList<>();
-        for (Map<String, Object> row : usageRecordMapper.selectMaps(wrapper)) {
+        for (Map<String, Object> row : rows) {
             UsageStatsVO.TrendPoint point = new UsageStatsVO.TrendPoint();
-            point.setDate(value(row, "period") == null ? null : String.valueOf(value(row, "period")));
+            point.setDate(text(row, "period"));
             point.setRequests(longValue(row, "requests"));
             point.setCredits(decimalValue(row, "credits").setScale(6, RoundingMode.HALF_UP));
             points.add(point);
@@ -306,15 +276,13 @@ public class UsageServiceImpl implements UsageService {
     }
 
     private List<UsageStatsVO.ShareItem> buildShare(ResolvedQuery resolved, Long userId, long total) {
-        QueryWrapper<UsageRecord> wrapper = aggregateWrapper(resolved, userId)
-                .select("service AS service", "COUNT(*) AS record_count")
-                .groupBy("service")
-                .orderByAsc("service");
+        List<Map<String, Object>> rows = usageRecordMapper.selectServiceShare(userId, resolved.service,
+                resolved.operation, resolved.model, resolved.statusCode, resolved.start,
+                resolved.endExclusive, resolved.keywordLike, resolved.userIds);
         List<UsageStatsVO.ShareItem> items = new ArrayList<>();
-        for (Map<String, Object> row : usageRecordMapper.selectMaps(wrapper)) {
+        for (Map<String, Object> row : rows) {
             UsageStatsVO.ShareItem item = new UsageStatsVO.ShareItem();
-            Object service = value(row, "service");
-            item.setService(service == null ? null : String.valueOf(service));
+            item.setService(text(row, "service"));
             item.setCount(longValue(row, "record_count"));
             item.setPercent(total == 0
                     ? BigDecimal.ZERO.setScale(1, RoundingMode.HALF_UP)
@@ -442,6 +410,11 @@ public class UsageServiceImpl implements UsageService {
 
     private String escapeLike(String value) {
         return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+    }
+
+    private String text(Map<String, Object> row, String key) {
+        Object value = value(row, key);
+        return value == null ? null : String.valueOf(value);
     }
 
     private Object value(Map<String, Object> row, String key) {

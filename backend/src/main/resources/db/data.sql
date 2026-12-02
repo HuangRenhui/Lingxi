@@ -4,7 +4,7 @@
 
 INSERT IGNORE INTO sys_user (id, username, password, nickname, role, status, deleted)
 VALUES (1, 'admin', '$2b$10$TyGTQFtbQpWK9kseDlLHC.YyE/kMhpNgdvTJ7b5YsqRL.5Rnw09NC', '演示管理员', 'ADMIN', 1, 0),
-       (2, 'demo', '$2b$10$TyGTQFtbQpWK9kseDlLHC.YyE/kMhpNgdvTJ7b5YsqRL.5Rnw09NC', '演示用户', 'USER', 1, 0);
+       (2, 'demo', '$2b$10$TyGTQFtbQpWK9kseDlLHC.YyE/kMhpNgdvTJ7b5YsqRL.5Rnw09NC', '演示用户', 'USER', 0, 0);
 
 INSERT IGNORE INTO ai_task (id, user_id, name, prompt_template, model, run_location, timezone,
                             schedule_type, execute_time, week_days, jitter_seconds, max_rounds,
