@@ -145,6 +145,9 @@
           </el-form-item>
           <el-form-item label="API Key">
             <el-input v-model="form.apiKey" type="password" show-password placeholder="请输入平台密钥" />
+            <div v-if="activeProvider?.apiKeyPreview" class="key-preview">
+              当前密钥 {{ activeProvider.apiKeyPreview }}，留空表示不更换
+            </div>
           </el-form-item>
           <el-form-item label="速率档位">
             <el-select v-model="form.speedTier" @change="onFormTierChange">
@@ -210,6 +213,9 @@
         <el-form-item label="API Key">
           <el-input v-model="createForm.apiKey" type="password" show-password placeholder="请输入平台密钥" />
         </el-form-item>
+        <el-form-item label="上游模型标识" required>
+          <el-input v-model="createForm.model" placeholder="例如：openai/gpt-4o-mini" />
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button round @click="createVisible = false">取消</el-button>
@@ -220,7 +226,7 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import dayjs from 'dayjs'
@@ -228,6 +234,8 @@ import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import TablePager from '@/components/TablePager.vue'
 import { loadAdminProviders, providerSpeedTiers, saveAdminProviders } from '@/mock/admin'
+import { getAdminSession } from '@/utils/auth'
+import { createModelChannel, listModelChannels, updateModelChannel } from '@/api/modelChannel'
 import { matchKeyword } from '@/utils/text'
 
 const router = useRouter()
@@ -238,6 +246,8 @@ function goModels() {
 }
 
 const providers = ref(loadAdminProviders())
+// 管理员登录后从后端读取渠道；上游 Key 只在后端加密保存，页面不缓存明文
+const backendMode = ref(Boolean(getAdminSession()))
 const keyword = ref('')
 const status = ref('all')
 const speedTier = ref('all')
@@ -263,8 +273,56 @@ const createForm = reactive({
   name: '',
   vendor: '',
   apiBase: '',
-  apiKey: ''
+  apiKey: '',
+  model: ''
 })
+
+const TIER_WEIGHTS = { slow: 50, standard: 100, fast: 200, turbo: 400 }
+
+function tierFromWeight(weight) {
+  const value = Number(weight) || 100
+  if (value <= 60) return 'slow'
+  if (value <= 150) return 'standard'
+  if (value <= 300) return 'fast'
+  return 'turbo'
+}
+
+function mapChannel(item) {
+  const speedTier = tierFromWeight(item.weight)
+  const tier = providerSpeedTiers.find(row => row.value === speedTier) || providerSpeedTiers[1]
+  return {
+    id: item.id,
+    name: item.name,
+    vendor: item.provider || '自定义',
+    letter: (item.name || '?').slice(0, 1),
+    color: '#3b82f6',
+    enabled: item.enabled === 1,
+    speedTier: tier.value,
+    rpm: tier.rpm,
+    concurrency: tier.concurrency,
+    latency: 0,
+    successRate: 100,
+    apiBase: item.baseUrl,
+    apiKey: '',
+    apiKeyPreview: item.apiKeyPreview || '',
+    timeout: item.timeoutSeconds || 60,
+    retries: 2,
+    models: item.model ? [item.model] : [],
+    todayCalls: 0,
+    updatedAt: item.updatedAt || '',
+    backend: true
+  }
+}
+
+async function loadProviders() {
+  if (!backendMode.value) {
+    providers.value = loadAdminProviders()
+    return
+  }
+  const result = await listModelChannels({ page: 1, size: 100 })
+  const list = Array.isArray(result?.list) ? result.list : []
+  providers.value = list.map(mapChannel)
+}
 
 const filtered = computed(() => {
   const text = keyword.value.trim().toLowerCase()
@@ -316,14 +374,37 @@ function resetFilters() {
   speedTier.value = 'all'
 }
 
-function onToggle(row) {
+async function onToggle(row) {
+  if (row.backend) {
+    try {
+      await updateModelChannel(row.id, { enabled: row.enabled ? 1 : 0 })
+      ElMessage.success(`${row.name} 已${row.enabled ? '启用' : '停用'}`)
+      await loadProviders()
+    } catch (error) {
+      row.enabled = !row.enabled
+    }
+    return
+  }
   row.updatedAt = dayjs().format('YYYY-MM-DD HH:mm')
   saveAdminProviders(providers.value)
   ElMessage.success(`${row.name} 已${row.enabled ? '启用' : '停用'}`)
 }
 
-function changeTier(row, tier) {
+async function changeTier(row, tier) {
   if (row.speedTier === tier.value) return
+  if (row.backend) {
+    try {
+      await updateModelChannel(row.id, { weight: TIER_WEIGHTS[tier.value] || 100 })
+      row.speedTier = tier.value
+      row.rpm = tier.rpm
+      row.concurrency = tier.concurrency
+      ElMessage.success(`${row.name} 已${tier.label}，限流调整为 ${tier.rpm} RPM / ${tier.concurrency} 并发`)
+      await loadProviders()
+    } catch (error) {
+      // 请求封装已统一提示错误，这里不重复弹窗
+    }
+    return
+  }
   row.speedTier = tier.value
   row.rpm = tier.rpm
   row.concurrency = tier.concurrency
@@ -336,7 +417,8 @@ function openConfig(row) {
   activeProvider.value = row
   Object.assign(form, {
     apiBase: row.apiBase,
-    apiKey: row.apiKey,
+    // 后端渠道不返回 Key 明文；留空表示不更换
+    apiKey: row.backend ? '' : row.apiKey,
     speedTier: row.speedTier,
     rpm: row.rpm,
     concurrency: row.concurrency,
@@ -355,12 +437,43 @@ function onFormTierChange(value) {
   form.concurrency = tier.concurrency
 }
 
-function saveConfig() {
+async function saveConfig() {
   if (!activeProvider.value) return
   if (!form.apiBase.trim()) {
     ElMessage.warning('请填写接口地址')
     return
   }
+  const model = form.models.find(item => typeof item === 'string' && item.trim())
+
+  if (activeProvider.value.backend) {
+    if (!model) {
+      ElMessage.warning('模型渠道需要绑定一个上游模型')
+      return
+    }
+    if (!form.apiKey.trim() && !activeProvider.value.apiKeyPreview) {
+      ElMessage.warning('请填写上游 API Key')
+      return
+    }
+    const payload = {
+      baseUrl: form.apiBase.trim(),
+      model,
+      provider: activeProvider.value.vendor,
+      weight: TIER_WEIGHTS[form.speedTier] || 100,
+      enabled: form.enabled ? 1 : 0,
+      timeoutSeconds: form.timeout
+    }
+    if (form.apiKey.trim()) payload.apiKey = form.apiKey.trim()
+    try {
+      await updateModelChannel(activeProvider.value.id, payload)
+      drawerVisible.value = false
+      await loadProviders()
+      ElMessage.success(`${activeProvider.value.name} 配置已保存`)
+    } catch (error) {
+      // 请求封装已统一提示错误
+    }
+    return
+  }
+
   Object.assign(activeProvider.value, {
     apiBase: form.apiBase.trim(),
     apiKey: form.apiKey,
@@ -379,16 +492,51 @@ function saveConfig() {
 }
 
 function openCreate() {
-  Object.assign(createForm, { name: '', vendor: '', apiBase: '', apiKey: '' })
+  Object.assign(createForm, { name: '', vendor: '', apiBase: '', apiKey: '', model: '' })
   createVisible.value = true
 }
 
-function submitCreate() {
+async function submitCreate() {
   const name = createForm.name.trim()
   if (!name) {
     ElMessage.warning('请填写平台名称')
     return
   }
+  if (!createForm.apiBase.trim()) {
+    ElMessage.warning('请填写接口地址')
+    return
+  }
+  if (!createForm.apiKey.trim()) {
+    ElMessage.warning('请填写上游 API Key')
+    return
+  }
+
+  if (backendMode.value) {
+    const model = createForm.model.trim()
+    if (!model) {
+      ElMessage.warning('请填写上游模型标识')
+      return
+    }
+    try {
+      await createModelChannel({
+        name,
+        provider: createForm.vendor.trim() || '自定义',
+        baseUrl: createForm.apiBase.trim(),
+        apiKey: createForm.apiKey.trim(),
+        model,
+        weight: 100,
+        timeoutSeconds: 90,
+        enabled: 0
+      })
+      createVisible.value = false
+      await loadProviders()
+      ElMessage.success(`${name} 已接入，请启用后对外提供服务`)
+    } catch (error) {
+      // 请求封装已统一提示错误
+    }
+    return
+  }
+
   providers.value.unshift({
     id: `provider-${Date.now()}`,
     name,
@@ -405,7 +553,7 @@ function submitCreate() {
     apiKey: createForm.apiKey,
     timeout: 90,
     retries: 2,
-    models: [],
+    models: createForm.model.trim() ? [createForm.model.trim()] : [],
     todayCalls: 0,
     updatedAt: dayjs().format('YYYY-MM-DD HH:mm')
   })
@@ -413,6 +561,8 @@ function submitCreate() {
   createVisible.value = false
   ElMessage.success(`${name} 已接入，请补充配置后启用`)
 }
+
+onMounted(loadProviders)
 </script>
 
 <style scoped>
@@ -553,6 +703,12 @@ function submitCreate() {
 
 .provider-form {
   margin-top: 18px;
+}
+
+.key-preview {
+  margin-top: 6px;
+  color: var(--app-muted);
+  font-size: 11.5px;
 }
 
 .provider-form :deep(.el-select),

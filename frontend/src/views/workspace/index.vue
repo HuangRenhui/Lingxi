@@ -226,6 +226,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import AppIcon from '@/components/AppIcon.vue'
 import { chatApps, getChatApp } from '@/config/tools'
 import { resolveModelOptions } from '@/utils/model-catalog'
+import { getToken, isTokenValid } from '@/utils/auth'
+import { listGatewayModels, streamChatCompletion } from '@/api/chat'
 import { chargeCredits, refundCredits } from '@/mock/platform'
 
 const route = useRoute()
@@ -274,10 +276,15 @@ function resolveAppKey(raw) {
 const appKey = ref(resolveAppKey(route.params.app))
 const appConfig = computed(() => getChatApp(appKey.value))
 const catalogTick = ref(0)
+// 真实登录态下优先使用模型网关返回的可用模型
+const gatewayModels = ref([])
 
-// 模型下拉优先读后台「模型管理」的目录，目录缺失时回退到静态配置
+// 模型下拉优先读网关目录，其次读后台「模型管理」目录，缺失时回退到静态配置
 const models = computed(() => {
   catalogTick.value
+  if (gatewayModels.value.length) {
+    return gatewayModels.value.map(name => ({ name, description: '模型网关', badge: '' }))
+  }
   return resolveModelOptions(appKey.value, appConfig.value.models)
 })
 const defaultModelName = computed(() => models.value[0]?.name || appConfig.value.model)
@@ -297,7 +304,8 @@ const activeFaq = ref([])
 const feedback = ref('')
 
 let replyTimer = null
-// 已扣费但回复尚未产生：卸载或切换应用时需要冲正
+let gatewayController = null
+// 已扣费但回复尚未产生：卸载或切换应用时需要冲正（仅演示账本）
 let pendingCharge = null
 
 const current = computed(() => conversations.value.find(item => item.id === currentId.value) || null)
@@ -323,6 +331,11 @@ function persist() {
 }
 
 function clearReplyTimer() {
+  // 网关请求中断后由后端按已产生 tokens 结算，前端不做本地冲正
+  if (gatewayController) {
+    gatewayController.abort()
+    gatewayController = null
+  }
   const interrupted = Boolean(replyTimer)
   if (replyTimer) {
     window.clearTimeout(replyTimer)
@@ -430,11 +443,17 @@ function send() {
     }
   }
 
-  // 先持久化再扣费：落盘失败时不会产生消费流水与用量记录，账本始终一致
+  // 先持久化再发起调用：落盘失败时不会产生消费流水与用量记录，账本始终一致
   if (!persist()) {
     sending.value = false
     rollbackMessage()
     ElMessage.error('本地存储不可用，本次消息未保存')
+    return
+  }
+
+  // 真实登录态下走 B2 网关；演示登录态继续走本地扣费与模拟回复
+  if (isGatewaySession()) {
+    startGatewayReply(conv)
     return
   }
 
@@ -481,6 +500,64 @@ function send() {
       sending.value = false
     }
   }, 900)
+}
+
+/** Mock 令牌不是真实 JWT，只有后端签发的令牌才走模型网关。 */
+function isGatewaySession() {
+  const token = getToken()
+  return Boolean(token && token.split('.').length === 3 && !token.endsWith('.mock') && isTokenValid(token))
+}
+
+/** 真实模型网关对话：流式渲染回复，扣费与用量由后端统一落库。 */
+async function startGatewayReply(conv) {
+  const target = conversations.value.find(item => item.id === conv.id)
+  if (!target) {
+    sending.value = false
+    return
+  }
+  const history = target.messages
+    .filter(item => item.role !== 'assistant' || item.content)
+    .slice(-20)
+    .map(item => ({
+      role: ['system', 'user', 'assistant'].includes(item.role) ? item.role : 'user',
+      content: String(item.content || '')
+    }))
+    .filter(item => item.content.trim())
+
+  const reply = { role: 'assistant', content: '', time: now() }
+  target.messages.push(reply)
+  target.updatedAt = now()
+  persist()
+  scrollToBottom()
+
+  const controller = new AbortController()
+  gatewayController = controller
+  try {
+    const final = await streamChatCompletion({
+      model: model.value,
+      app: appKey.value,
+      requestId: `${target.id}-${Date.now().toString(36)}`,
+      messages: history
+    }, delta => {
+      reply.content += delta
+      scrollToBottom()
+    }, controller.signal)
+    if (final?.content && !reply.content) reply.content = final.content
+    if (!reply.content.trim()) reply.content = '模型未返回内容'
+    target.updatedAt = now()
+  } catch (error) {
+    if (error?.name !== 'AbortError') {
+      if (!reply.content.trim()) {
+        target.messages = target.messages.filter(item => item !== reply)
+      }
+      ElMessage.error(error?.message || '模型调用失败，请重试')
+    }
+  } finally {
+    if (gatewayController === controller) gatewayController = null
+    persist()
+    sending.value = false
+    scrollToBottom()
+  }
 }
 
 function handleCommand(command) {
@@ -574,7 +651,20 @@ function onCatalogChange() {
   catalogTick.value += 1
 }
 
-onMounted(() => window.addEventListener('lingxi:model-catalog-changed', onCatalogChange))
+onMounted(() => {
+  window.addEventListener('lingxi:model-catalog-changed', onCatalogChange)
+  if (!isGatewaySession()) return
+  listGatewayModels()
+    .then(items => {
+      gatewayModels.value = Array.isArray(items)
+        ? items.map(item => item?.name || item).filter(Boolean)
+        : []
+    })
+    .catch(() => {
+      // 网关目录加载失败时继续用本地模型目录，不阻断界面
+      gatewayModels.value = []
+    })
+})
 
 onBeforeUnmount(() => {
   clearReplyTimer()
