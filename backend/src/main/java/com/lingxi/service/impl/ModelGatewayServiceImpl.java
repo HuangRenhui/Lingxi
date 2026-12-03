@@ -16,6 +16,7 @@ import com.lingxi.entity.UsageRecord;
 import com.lingxi.entity.WalletAccount;
 import com.lingxi.mapper.UsageRecordMapper;
 import com.lingxi.security.ChannelKeyCipher;
+import com.lingxi.security.LoginUser;
 import com.lingxi.security.SecurityUtils;
 import com.lingxi.service.BillingRuleService;
 import com.lingxi.service.ModelChannelService;
@@ -25,6 +26,9 @@ import com.lingxi.vo.ChatCompletionVO;
 import com.lingxi.vo.ChatUsageVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -38,6 +42,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -116,6 +121,20 @@ public class ModelGatewayServiceImpl implements ModelGatewayService {
             recordFailure(context, 502, elapsed(started), new UsageTokens(),
                     ex.getClass().getSimpleName(), recorded);
             throw new BusinessException(ResultCode.MODEL_GATEWAY_FAILED);
+        }
+    }
+
+    @Override
+    public ChatCompletionVO completeForUser(Long userId, ChatRequest request) {
+        SecurityContext previous = SecurityContextHolder.getContext();
+        try {
+            SecurityContext context = SecurityContextHolder.createEmptyContext();
+            context.setAuthentication(new UsernamePasswordAuthenticationToken(
+                    new LoginUser(userId, null, "USER"), null, Collections.emptyList()));
+            SecurityContextHolder.setContext(context);
+            return complete(request);
+        } finally {
+            SecurityContextHolder.setContext(previous);
         }
     }
 

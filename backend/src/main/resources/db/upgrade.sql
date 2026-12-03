@@ -100,6 +100,22 @@ CREATE TABLE IF NOT EXISTS user_coupon (
 -- UPDATE sys_user SET password = '替换为新的 BCrypt 哈希' WHERE username = 'admin';
 
 -- ---------------------------------------------------------------------------
+-- 4.2 任务运行实例补触发方式字段（旧库已存在时不重复添加）
+-- ---------------------------------------------------------------------------
+SET @ddl = (
+    SELECT IF(COUNT(*) = 0,
+        'ALTER TABLE ai_task_run ADD COLUMN trigger_type VARCHAR(16) NOT NULL DEFAULT ''SCHEDULE'' COMMENT ''触发方式：SCHEDULE / MANUAL''',
+        'SELECT 1')
+    FROM information_schema.columns
+    WHERE table_schema = DATABASE()
+      AND table_name = 'ai_task_run'
+      AND column_name = 'trigger_type'
+);
+PREPARE stmt FROM @ddl;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+-- ---------------------------------------------------------------------------
 -- 5. 升级后校验
 -- ---------------------------------------------------------------------------
 SELECT table_name

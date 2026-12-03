@@ -1,0 +1,248 @@
+package com.lingxi.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.lingxi.common.BusinessException;
+import com.lingxi.common.ResultCode;
+import com.lingxi.entity.AiTask;
+import com.lingxi.entity.AiTaskRun;
+import com.lingxi.mapper.AiTaskMapper;
+import com.lingxi.mapper.AiTaskRunMapper;
+import com.lingxi.schedule.PromptRenderer;
+import com.lingxi.security.SecurityUtils;
+import com.lingxi.service.TaskRunService;
+import com.lingxi.vo.PageResult;
+import com.lingxi.vo.TaskRunVO;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+import java.time.LocalDateTime;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+/**
+ * 任务运行实例服务实现。
+ */
+@Service
+@RequiredArgsConstructor
+public class TaskRunServiceImpl implements TaskRunService {
+
+    private static final int MAX_PAGE_SIZE = 100;
+
+    private final AiTaskRunMapper aiTaskRunMapper;
+    private final AiTaskMapper aiTaskMapper;
+    private final PromptRenderer promptRenderer;
+
+    @Override
+    public PageResult<TaskRunVO> listMine(int page, int size, String status, String triggerType) {
+        long current = Math.max(1, page);
+        long pageSize = Math.min(Math.max(1, size), MAX_PAGE_SIZE);
+        String statusFilter = normalize(status);
+        String triggerFilter = normalize(triggerType);
+        if (statusFilter != null && !isAllowed(statusFilter,
+                "PENDING", "RUNNING", "SUCCESS", "FAILED", "ROUND_LIMIT", "CANCELLED")) {
+            throw new BusinessException(ResultCode.PARAM_ERROR);
+        }
+        if (triggerFilter != null && !isAllowed(triggerFilter, "SCHEDULE", "MANUAL")) {
+            throw new BusinessException(ResultCode.PARAM_ERROR);
+        }
+        LambdaQueryWrapper<AiTaskRun> wrapper = new LambdaQueryWrapper<AiTaskRun>()
+                .eq(AiTaskRun::getUserId, SecurityUtils.getUserId())
+                .eq(statusFilter != null, AiTaskRun::getStatus, statusFilter)
+                .eq(triggerFilter != null, AiTaskRun::getTriggerType, triggerFilter)
+                .orderByDesc(AiTaskRun::getId);
+        Page<AiTaskRun> result = aiTaskRunMapper.selectPage(new Page<>(current, pageSize), wrapper);
+        Set<Long> taskIds = result.getRecords().stream()
+                .map(AiTaskRun::getTaskId)
+                .filter(id -> id != null)
+                .collect(Collectors.toSet());
+        Map<Long, String> taskNames = taskIds.isEmpty()
+                ? Collections.emptyMap()
+                : aiTaskMapper.selectBatchIds(taskIds).stream()
+                        .collect(Collectors.toMap(AiTask::getId,
+                                task -> task.getName() == null ? "" : task.getName(),
+                                (first, ignored) -> first));
+        List<TaskRunVO> records = result.getRecords().stream()
+                .map(run -> toVO(run, taskNames.get(run.getTaskId())))
+                .collect(Collectors.toList());
+        return PageResult.of(records, result.getTotal(), current, pageSize);
+    }
+
+    @Override
+    public TaskRunVO get(Long id) {
+        AiTaskRun run = getEntity(id);
+        if (!SecurityUtils.getUserId().equals(run.getUserId())) {
+            throw new BusinessException(ResultCode.TASK_NOT_OWNED);
+        }
+        AiTask task = aiTaskMapper.selectById(run.getTaskId());
+        return toVO(run, task == null ? null : task.getName());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public TaskRunVO createManualRun(Long taskId) {
+        AiTask task = getOwnedTask(taskId);
+        LocalDateTime now = LocalDateTime.now();
+        long runCount = (task.getRunCount() == null ? 0 : task.getRunCount()) + 1;
+        aiTaskMapper.update(null, new LambdaUpdateWrapper<AiTask>()
+                .eq(AiTask::getId, task.getId())
+                .set(AiTask::getRunCount, runCount)
+                .set(AiTask::getLastRunAt, now)
+                .set(AiTask::getUpdatedAt, now));
+
+        AiTaskRun run = new AiTaskRun();
+        run.setTaskId(task.getId());
+        run.setUserId(task.getUserId());
+        run.setStatus("PENDING");
+        run.setChannel("LOCAL".equals(task.getRunLocation()) ? "LOCAL_RUNNER" : "CLOUD_WORKER");
+        run.setTriggerType("MANUAL");
+        run.setRounds(0);
+        run.setPromptFinal(promptRenderer.render(task, runCount, now));
+        aiTaskRunMapper.insert(run);
+        return toVO(run, task.getName());
+    }
+
+    @Override
+    public AiTaskRun getEntity(Long id) {
+        AiTaskRun run = aiTaskRunMapper.selectById(id);
+        if (run == null) {
+            throw new BusinessException(ResultCode.TASK_NOT_FOUND);
+        }
+        return run;
+    }
+
+    @Override
+    public AiTask getTask(Long id) {
+        AiTask task = aiTaskMapper.selectById(id);
+        if (task == null) {
+            throw new BusinessException(ResultCode.TASK_NOT_FOUND);
+        }
+        return task;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean claim(Long runId) {
+        int affected = aiTaskRunMapper.update(null, new LambdaUpdateWrapper<AiTaskRun>()
+                .eq(AiTaskRun::getId, runId)
+                .eq(AiTaskRun::getStatus, "PENDING")
+                .set(AiTaskRun::getStatus, "RUNNING")
+                .set(AiTaskRun::getStartedAt, LocalDateTime.now()));
+        return affected > 0;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void finishSuccess(Long runId, String summary, int rounds) {
+        LocalDateTime now = LocalDateTime.now();
+        aiTaskRunMapper.update(null, new LambdaUpdateWrapper<AiTaskRun>()
+                .eq(AiTaskRun::getId, runId)
+                .eq(AiTaskRun::getStatus, "RUNNING")
+                .set(AiTaskRun::getStatus, "SUCCESS")
+                .set(AiTaskRun::getRounds, rounds)
+                .set(AiTaskRun::getResultSummary, summary)
+                .set(AiTaskRun::getError, null)
+                .set(AiTaskRun::getFinishedAt, now));
+        AiTaskRun run = aiTaskRunMapper.selectById(runId);
+        if (run != null && StringUtils.hasText(summary)) {
+            aiTaskMapper.update(null, new LambdaUpdateWrapper<AiTask>()
+                    .eq(AiTask::getId, run.getTaskId())
+                    .set(AiTask::getLastOutput, summary)
+                    .set(AiTask::getUpdatedAt, now));
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void finishFailure(Long runId, String error) {
+        aiTaskRunMapper.update(null, new LambdaUpdateWrapper<AiTaskRun>()
+                .eq(AiTaskRun::getId, runId)
+                .eq(AiTaskRun::getStatus, "RUNNING")
+                .set(AiTaskRun::getStatus, "FAILED")
+                .set(AiTaskRun::getRounds, 1)
+                .set(AiTaskRun::getError, truncate(error, 1024))
+                .set(AiTaskRun::getFinishedAt, LocalDateTime.now()));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public int recoverStaleRuns(LocalDateTime threshold) {
+        return aiTaskRunMapper.update(null, new LambdaUpdateWrapper<AiTaskRun>()
+                .eq(AiTaskRun::getStatus, "RUNNING")
+                .lt(AiTaskRun::getStartedAt, threshold)
+                .set(AiTaskRun::getStatus, "FAILED")
+                .set(AiTaskRun::getError, "执行超时未完成")
+                .set(AiTaskRun::getFinishedAt, LocalDateTime.now()));
+    }
+
+    @Override
+    public List<Long> listPendingIds(int limit) {
+        List<AiTaskRun> runs = aiTaskRunMapper.selectList(new LambdaQueryWrapper<AiTaskRun>()
+                .eq(AiTaskRun::getStatus, "PENDING")
+                .orderByAsc(AiTaskRun::getId)
+                .last("LIMIT " + Math.max(1, Math.min(limit, MAX_PAGE_SIZE))));
+        return runs.stream().map(AiTaskRun::getId).collect(Collectors.toList());
+    }
+
+    private AiTask getOwnedTask(Long id) {
+        AiTask task = aiTaskMapper.selectById(id);
+        if (task == null) {
+            throw new BusinessException(ResultCode.TASK_NOT_FOUND);
+        }
+        if (!SecurityUtils.getUserId().equals(task.getUserId())) {
+            throw new BusinessException(ResultCode.TASK_NOT_OWNED);
+        }
+        return task;
+    }
+
+    private TaskRunVO toVO(AiTaskRun run, String taskName) {
+        TaskRunVO vo = new TaskRunVO();
+        vo.setId(run.getId());
+        vo.setTaskId(run.getTaskId());
+        vo.setTaskName(taskName);
+        vo.setStatus(run.getStatus());
+        vo.setChannel(run.getChannel());
+        vo.setTriggerType(run.getTriggerType());
+        vo.setRounds(run.getRounds());
+        vo.setPromptFinal(run.getPromptFinal());
+        vo.setResultSummary(run.getResultSummary());
+        vo.setError(run.getError());
+        vo.setStartedAt(run.getStartedAt());
+        vo.setFinishedAt(run.getFinishedAt());
+        vo.setCreatedAt(run.getCreatedAt());
+        return vo;
+    }
+
+    private String normalize(String value) {
+        if (!StringUtils.hasText(value)) {
+            return null;
+        }
+        String normalized = value.trim().toUpperCase(Locale.ROOT);
+        return "ALL".equals(normalized) ? null : normalized;
+    }
+
+    private boolean isAllowed(String value, String... allowed) {
+        for (String item : allowed) {
+            if (item.equals(value)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String truncate(String value, int max) {
+        if (value == null) {
+            return null;
+        }
+        String normalized = value.replaceAll("[\\r\\n]+", " ").trim();
+        return normalized.length() <= max ? normalized : normalized.substring(0, max);
+    }
+}

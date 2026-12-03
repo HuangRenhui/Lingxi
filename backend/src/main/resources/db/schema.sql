@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS ai_task_run (
     user_id        BIGINT        NOT NULL COMMENT '属主用户',
     status         VARCHAR(16)   NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING/RUNNING/SUCCESS/FAILED/ROUND_LIMIT/CANCELLED',
     channel        VARCHAR(16)   NOT NULL DEFAULT 'CLOUD_WORKER' COMMENT 'CLOUD_WORKER / LOCAL_RUNNER',
+    trigger_type   VARCHAR(16)   NOT NULL DEFAULT 'SCHEDULE' COMMENT '触发方式：SCHEDULE / MANUAL',
     rounds         INT           NOT NULL DEFAULT 0 COMMENT '实际消耗轮次',
     prompt_final   TEXT                   NULL COMMENT '渲染后的提示词',
     result_summary TEXT                   NULL COMMENT '结果摘要',

@@ -62,6 +62,10 @@ lingxi:
     enabled: ${SCHEDULER_ENABLED:true}
     # 任务触发轮询间隔（毫秒）
     task-poll-ms: 60000
+    # 待执行运行实例轮询间隔（毫秒）
+    run-poll-ms: 30000
+    # 运行实例超过该时长仍为 RUNNING 时收敛为失败（分钟）
+    run-stale-minutes: 10
     # 订阅续费轮询间隔（毫秒）
     renew-poll-ms: 300000
     # 启动后首次执行的延迟，避免与数据库初始化抢资源

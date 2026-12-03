@@ -29,6 +29,9 @@ public class AiTaskRun {
     /** CLOUD_WORKER / LOCAL_RUNNER */
     private String channel;
 
+    /** 触发方式：SCHEDULE / MANUAL */
+    private String triggerType;
+
     /** 实际消耗轮次 */
     private Integer rounds;
 

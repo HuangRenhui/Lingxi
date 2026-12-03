@@ -5,7 +5,10 @@ import com.lingxi.vo.PageResult;
 import com.lingxi.dto.TaskCreateRequest;
 import com.lingxi.dto.TaskStatusRequest;
 import com.lingxi.dto.TaskUpdateRequest;
+import com.lingxi.schedule.TaskRunExecutor;
 import com.lingxi.service.AgentTaskService;
+import com.lingxi.service.TaskRunService;
+import com.lingxi.vo.TaskRunVO;
 import com.lingxi.vo.TaskVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -32,9 +35,15 @@ import java.util.List;
 public class AgentTaskController {
 
     private final AgentTaskService agentTaskService;
+    private final TaskRunService taskRunService;
+    private final TaskRunExecutor taskRunExecutor;
 
-    public AgentTaskController(AgentTaskService agentTaskService) {
+    public AgentTaskController(AgentTaskService agentTaskService,
+                               TaskRunService taskRunService,
+                               TaskRunExecutor taskRunExecutor) {
         this.agentTaskService = agentTaskService;
+        this.taskRunService = taskRunService;
+        this.taskRunExecutor = taskRunExecutor;
     }
 
     @GetMapping
@@ -42,6 +51,21 @@ public class AgentTaskController {
     public Result<PageResult<TaskVO>> list(@RequestParam(defaultValue = "1") int page,
                                       @RequestParam(defaultValue = "20") int size) {
         return Result.success(agentTaskService.listMine(page, size));
+    }
+
+    @GetMapping("/runs")
+    @Operation(summary = "我的任务运行记录")
+    public Result<PageResult<TaskRunVO>> listRuns(@RequestParam(defaultValue = "1") int page,
+                                                  @RequestParam(defaultValue = "20") int size,
+                                                  @RequestParam(required = false) String status,
+                                                  @RequestParam(required = false) String triggerType) {
+        return Result.success(taskRunService.listMine(page, size, status, triggerType));
+    }
+
+    @GetMapping("/runs/{id}")
+    @Operation(summary = "任务运行详情")
+    public Result<TaskRunVO> getRun(@PathVariable Long id) {
+        return Result.success(taskRunService.get(id));
     }
 
     @GetMapping("/{id}")
@@ -66,6 +90,12 @@ public class AgentTaskController {
     @Operation(summary = "启用 / 停用任务")
     public Result<TaskVO> updateStatus(@PathVariable Long id, @Valid @RequestBody TaskStatusRequest request) {
         return Result.success(agentTaskService.updateStatus(id, request.getStatus()));
+    }
+
+    @PostMapping("/{id}/run")
+    @Operation(summary = "立即运行定时任务")
+    public Result<TaskRunVO> runNow(@PathVariable Long id) {
+        return Result.success(taskRunExecutor.runNow(id));
     }
 
     @DeleteMapping("/{id}")

@@ -18,7 +18,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 /**
- * 定时任务调度器：只负责触发与记录运行实例，不执行模型调用。
+ * 定时任务调度器：负责按计划触发并创建运行实例，执行由 TaskRunExecutor 完成。
  */
 @Slf4j
 @Component
@@ -30,6 +30,7 @@ public class TaskSchedulerService {
 
     private final AiTaskMapper aiTaskMapper;
     private final AiTaskRunMapper aiTaskRunMapper;
+    private final PromptRenderer promptRenderer;
     private final PlatformTransactionManager transactionManager;
 
     @Scheduled(fixedDelayString = "${lingxi.scheduler.task-poll-ms:60000}",
@@ -92,16 +93,9 @@ public class TaskSchedulerService {
         run.setUserId(task.getUserId());
         run.setStatus("PENDING");
         run.setChannel("LOCAL".equals(task.getRunLocation()) ? "LOCAL_RUNNER" : "CLOUD_WORKER");
+        run.setTriggerType("SCHEDULE");
         run.setRounds(0);
-        run.setPromptFinal(render(task, runCount, now));
+        run.setPromptFinal(promptRenderer.render(task, runCount, now));
         aiTaskRunMapper.insert(run);
-    }
-
-    private String render(AiTask task, long runCount, LocalDateTime now) {
-        String template = task.getPromptTemplate() == null ? "" : task.getPromptTemplate();
-        String lastOutput = task.getLastOutput() == null ? "" : task.getLastOutput();
-        return template.replace("{{date}}", now.toLocalDate().toString())
-                .replace("{{run_count}}", String.valueOf(runCount))
-                .replace("{{last_output}}", lastOutput);
     }
 }
