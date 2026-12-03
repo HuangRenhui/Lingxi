@@ -98,7 +98,12 @@ public enum ResultCode {
 
     /* 用量统计：9201-9299 */
     USAGE_RECORD_NOT_FOUND(9201, "用量记录不存在"),
-    USAGE_RECORD_NOT_OWNED(9202, "无权查看该用量记录");
+    USAGE_RECORD_NOT_OWNED(9202, "无权查看该用量记录"),
+
+    /* 模型网关：9301-9399 */
+    MODEL_NOT_AVAILABLE(9301, "模型暂不可用"),
+    MODEL_GATEWAY_FAILED(9302, "模型服务调用失败"),
+    MODEL_CHANNEL_NOT_FOUND(9303, "模型渠道不存在");
 
     private final int code;
     private final String message;

@@ -55,7 +55,8 @@ public class GlobalExceptionHandler {
             ResultCode.REDEEM_CODE_NOT_FOUND.getCode(),
             ResultCode.BILLING_RULE_NOT_FOUND.getCode(),
             ResultCode.SENSITIVE_WORD_NOT_FOUND.getCode(),
-            ResultCode.USAGE_RECORD_NOT_FOUND.getCode()));
+            ResultCode.USAGE_RECORD_NOT_FOUND.getCode(),
+            ResultCode.MODEL_CHANNEL_NOT_FOUND.getCode()));
 
     /** 越权/状态不允许类业务码 → 403。 */
     private static final Set<Integer> FORBIDDEN_CODES = new HashSet<>(Arrays.asList(

@@ -358,6 +358,28 @@ CREATE TABLE IF NOT EXISTS billing_rule (
   DEFAULT CHARSET = utf8mb4
   COLLATE = utf8mb4_general_ci COMMENT = '计费规则';
 
+CREATE TABLE IF NOT EXISTS model_channel (
+    id                BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    name              VARCHAR(64)  NOT NULL COMMENT '渠道名称',
+    provider          VARCHAR(64)  NOT NULL DEFAULT '' COMMENT '上游服务商',
+    base_url          VARCHAR(255) NOT NULL COMMENT 'OpenAI 兼容接口根地址',
+    model             VARCHAR(128) NOT NULL COMMENT '上游模型标识',
+    api_key_encrypted VARCHAR(512) NOT NULL COMMENT 'AES-GCM 加密后的上游 Key',
+    api_key_preview   VARCHAR(64)  NOT NULL DEFAULT '' COMMENT 'Key 掩码，仅用于展示',
+    weight            INT          NOT NULL DEFAULT 100 COMMENT '路由权重',
+    health_status     VARCHAR(16)  NOT NULL DEFAULT 'HEALTHY' COMMENT '健康状态：HEALTHY / UNHEALTHY',
+    enabled           TINYINT      NOT NULL DEFAULT 1 COMMENT '启用：1 是 / 0 否',
+    timeout_seconds   INT          NOT NULL DEFAULT 60 COMMENT '上游调用超时（秒）',
+    created_at        DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at        DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    deleted           TINYINT      NOT NULL DEFAULT 0 COMMENT '逻辑删除',
+    PRIMARY KEY (id),
+    KEY idx_model_channel_model (model, enabled, deleted),
+    KEY idx_model_channel_health (health_status, enabled)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT = '模型上游渠道';
+
 CREATE TABLE IF NOT EXISTS user_coupon (
     id         BIGINT      NOT NULL AUTO_INCREMENT COMMENT '主键',
     user_id    BIGINT      NOT NULL COMMENT '领取用户',

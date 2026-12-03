@@ -105,4 +105,4 @@ CREATE TABLE IF NOT EXISTS user_coupon (
 SELECT table_name
 FROM information_schema.tables
 WHERE table_schema = DATABASE()
-  AND table_name IN ('user_coupon', 'marketing_coupon', 'billing_rule', 'artifact');
+  AND table_name IN ('user_coupon', 'marketing_coupon', 'billing_rule', 'artifact', 'model_channel');
