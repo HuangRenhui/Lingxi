@@ -266,7 +266,8 @@ import PageHeader from '@/components/PageHeader.vue'
 import TabStrip from '@/components/TabStrip.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import TablePager from '@/components/TablePager.vue'
-import { createTask, deleteTask, listTasks, updateTask, updateTaskStatus } from '@/api/task'
+import { createTask, deleteTask, listTaskRuns, listTasks, runTaskNow, updateTask, updateTaskStatus } from '@/api/task'
+import { getToken, isTokenValid } from '@/utils/auth'
 import { fetchAllPages } from '@/utils/pagination'
 import { loadTaskRuns, saveTaskRuns } from '@/mock/account'
 import {
@@ -287,6 +288,7 @@ const loadError = ref('')
 const runStatus = ref('all')
 const runTrigger = ref('all')
 const runRows = ref(loadTaskRuns())
+const backendMode = ref(hasBackendSession())
 const page = ref(1)
 const pageSize = 10
 
@@ -382,6 +384,42 @@ async function loadTasks() {
     loadError.value = '无法加载任务，请检查网络或稍后重试'
   } finally {
     loading.value = false
+  }
+}
+
+/** 演示令牌不是真实 JWT，只有后端签发的令牌才读取运行记录接口。 */
+function hasBackendSession() {
+  const token = getToken()
+  return Boolean(token && token.split('.').length === 3 && !token.endsWith('.mock') && isTokenValid(token))
+}
+
+function mapRunVO(row) {
+  const started = row.startedAt ? dayjs(row.startedAt) : null
+  const finished = row.finishedAt ? dayjs(row.finishedAt) : null
+  return {
+    id: row.id,
+    taskName: row.taskName || `任务 ${row.taskId}`,
+    trigger: row.triggerType === 'MANUAL' ? '手动' : '定时',
+    startedAt: started ? started.format('YYYY-MM-DD HH:mm') : '-',
+    duration: started && finished ? `${Math.max(0, finished.diff(started, 'second'))}s` : '—',
+    rounds: String(row.rounds ?? 0),
+    status: row.status,
+    result: row.resultSummary || row.error || '暂无结果'
+  }
+}
+
+async function loadRuns() {
+  if (!backendMode.value) {
+    normalizeInterruptedRuns()
+    runRows.value = loadTaskRuns()
+    return
+  }
+  try {
+    const result = await listTaskRuns({ page: 1, size: 100 })
+    runRows.value = Array.isArray(result?.list) ? result.list.map(mapRunVO) : []
+  } catch (error) {
+    // 后端不可达时回退本地记录，保持页面可用
+    runRows.value = loadTaskRuns()
   }
 }
 
@@ -502,14 +540,24 @@ function normalizeInterruptedRuns() {
   if (dirty) saveTaskRuns(runRows.value)
 }
 
-function runNow(row) {
-  // 后端尚未提供手动触发/调度执行接口，生产环境不能只在本地模拟运行和扣费
-  if (!import.meta.env.DEV) {
-    ElMessage.info('定时任务执行器暂未接入后端')
-    return
-  }
+async function runNow(row) {
   if (runningTaskIds.has(row.id)) {
     ElMessage.warning('该任务正在运行中，请等待本次运行结束')
+    return
+  }
+  if (backendMode.value) {
+    runningTaskIds.add(row.id)
+    try {
+      const result = await runTaskNow(row.id)
+      const record = mapRunVO(result)
+      runRows.value = [record, ...runRows.value.filter(item => item.id !== record.id)]
+      tab.value = 'runs'
+      ElMessage.success(record.status === 'SUCCESS' ? `「${row.name}」运行完成` : `「${row.name}」运行未成功`)
+    } catch (error) {
+      // 请求层已统一提示错误
+    } finally {
+      runningTaskIds.delete(row.id)
+    }
     return
   }
 
@@ -577,7 +625,7 @@ function formatTime(value) {
 }
 
 onMounted(() => {
-  normalizeInterruptedRuns()
+  loadRuns()
   loadTasks()
 })
 

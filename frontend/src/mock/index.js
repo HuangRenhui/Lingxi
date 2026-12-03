@@ -2,7 +2,7 @@ import axios from 'axios'
 import service from '@/utils/request'
 import { getAdminToken, getToken, getUser } from '@/utils/auth'
 import { ADMIN_BASE } from '@/config/admin'
-import { loadAssets, loadDemoTasks, loadNotifications, saveAssets, saveNotifications } from './account'
+import { loadAssets, loadDemoTasks, loadNotifications, loadTaskRuns, saveAssets, saveNotifications } from './account'
 
 /**
  * 前端 Mock 模式
@@ -433,6 +433,21 @@ async function handleMockRequest(config) {
       const ids = Array.isArray(body.ids) ? body.ids.map(Number) : []
       saveAssets(loadAssets().filter(item => !ids.includes(Number(item.id))))
       return ok(null, config)
+    }
+    if (method === 'GET' && path === '/agent/tasks/runs') {
+      const params = config.params || {}
+      const status = params.status && params.status !== 'all' ? params.status : ''
+      const triggerParam = params.triggerType && params.triggerType !== 'all' ? params.triggerType : ''
+      const triggerLabel = { SCHEDULE: '定时', MANUAL: '手动' }[triggerParam] || triggerParam
+      let runs = loadTaskRuns()
+      if (status) runs = runs.filter(item => item.status === status)
+      if (triggerLabel) runs = runs.filter(item => item.trigger === triggerLabel)
+      return ok(paginate(runs, params), config)
+    }
+    const runDetailMatch = path.match(/^\/agent\/tasks\/runs\/([^/]+)$/)
+    if (runDetailMatch && method === 'GET') {
+      const run = loadTaskRuns().find(item => String(item.id) === runDetailMatch[1])
+      return ok(run || null, config)
     }
     if (method === 'GET' && path === '/agent/tasks') {
       return ok(loadDemoTasks(), config)

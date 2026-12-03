@@ -19,3 +19,15 @@ export function updateTaskStatus(id, status) {
 export function deleteTask(id) {
   return request.delete(`/agent/tasks/${id}`)
 }
+
+export function listTaskRuns(params = {}) {
+  return request.get('/agent/tasks/runs', { params })
+}
+
+export function getTaskRun(id) {
+  return request.get(`/agent/tasks/runs/${id}`)
+}
+
+export function runTaskNow(id) {
+  return request.post(`/agent/tasks/${id}/run`)
+}
