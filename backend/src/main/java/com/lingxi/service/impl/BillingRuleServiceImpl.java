@@ -177,6 +177,29 @@ public class BillingRuleServiceImpl implements BillingRuleService {
         billingRuleMapper.deleteById(id);
     }
 
+    @Override
+    public BillingRule findActiveRule(String target, String model) {
+        if (!StringUtils.hasText(model)) {
+            return null;
+        }
+        String normalizedModel = model.trim();
+        String normalizedTarget = StringUtils.hasText(target) ? target.trim() : "CHAT";
+        // 精确规则优先；没有配置应用专属规则时，回退到 CHAT 通用规则。
+        BillingRule exact = billingRuleMapper.selectOne(new LambdaQueryWrapper<BillingRule>()
+                .eq(BillingRule::getEnabled, 1)
+                .eq(BillingRule::getTarget, normalizedTarget)
+                .eq(BillingRule::getModel, normalizedModel)
+                .last("LIMIT 1"));
+        if (exact != null) {
+            return exact;
+        }
+        return billingRuleMapper.selectOne(new LambdaQueryWrapper<BillingRule>()
+                .eq(BillingRule::getEnabled, 1)
+                .eq(BillingRule::getTarget, "CHAT")
+                .eq(BillingRule::getModel, normalizedModel)
+                .last("LIMIT 1"));
+    }
+
     private void requireAdmin() {
         if (!"ADMIN".equals(SecurityUtils.getLoginUser().getRole())) {
             throw new BusinessException(ResultCode.ADMIN_REQUIRED);
