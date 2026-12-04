@@ -37,6 +37,8 @@ springdoc:
     enabled: false
 
 knife4j:
+  # prod 档关闭了 springdoc，Knife4j 自动装配会因缺 SpringDocConfigProperties 启动失败，必须同步关闭
+  enable: false
   production: true
 
 logging:

@@ -49,7 +49,12 @@ const route = useRoute()
 const router = useRouter()
 const formRef = ref()
 const loading = ref(false)
-const form = reactive({ username: 'admin', password: '' })
+// 演示部署：默认填入演示管理员凭证，打开管理后台无需手输即可登录。
+// 正式环境如不希望暴露默认口令，删除默认值或构建时覆盖 VITE_DEMO_ADMIN_* 环境变量。
+const form = reactive({
+  username: import.meta.env.VITE_DEMO_ADMIN_USERNAME || 'admin',
+  password: import.meta.env.VITE_DEMO_ADMIN_PASSWORD || 'Admin@123'
+})
 const rules = {
   username: [{ required: true, message: '请输入管理员账号', trigger: 'blur' }],
   password: [{ required: true, message: '请输入密码', trigger: 'blur' }]

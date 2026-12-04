@@ -1,0 +1,62 @@
+# 灵犀 all-in-one 镜像：Spring Boot 后端 + MySQL 8 + Redis 7 跑在同一个容器里
+#
+# 适用场景：CloudBase 云托管演示 / 单实例部署。
+# 硬性约束（不满足会直接出问题）：
+#   1. 必须锁定单副本（min-num=1、max-num=1），多副本会得到多份互不可见的 MySQL；
+#   2. 数据目录落在容器临时磁盘，重新部署 / 重启 / 迁移即清空，仅能当演示数据；
+#   3. 实例规格建议不低于 1C2G；
+#   4. 只有 8080 对外，8081 / 3306 / 6379 仅容器内可达。
+#
+# 端口划分：nginx 监听 8080 对外（探针立刻可达），Spring Boot 在 8081，由 nginx 反代。
+# 构建上下文由 deploy/cloudbase/stage.ps1 生成（pom.xml + src + 本目录脚本）。
+
+# ---------- 构建阶段 ----------
+FROM maven:3.9-eclipse-temurin-21 AS build
+WORKDIR /workspace
+# Maven Central 对云端构建出口 IP 会返回 429，走镜像仓库
+COPY maven-settings.xml /root/.m2/settings.xml
+COPY pom.xml .
+RUN mvn -B -q dependency:go-offline
+COPY src ./src
+RUN mvn -B -q clean package -DskipTests
+
+# ---------- 运行阶段 ----------
+FROM eclipse-temurin:21-jre-noble
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    TZ=Asia/Shanghai \
+    LANG=C.UTF-8 \
+    SERVER_PORT=8081 \
+    JAVA_OPTS="-Xms128m -Xmx512m -XX:MaxMetaspaceSize=160m -XX:+UseSerialGC -XX:MaxDirectMemorySize=64m"
+
+# policy-rc.d 返回 101：阻止 apt 在构建期尝试通过 systemd 拉起服务
+RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
+    && chmod +x /usr/sbin/policy-rc.d \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        mysql-server \
+        redis-server \
+        redis-tools \
+        nginx \
+        curl \
+        tzdata \
+    && rm -rf /var/lib/apt/lists/* /var/lib/mysql /var/log/mysql \
+    && rm -f /usr/sbin/policy-rc.d \
+    && mkdir -p /app /data/mysql /data/redis
+
+# 构建期预初始化 MySQL 数据目录：运行时省掉 10-20 秒初始化，避免被仅 2 秒的探针窗口杀掉
+RUN mysqld --no-defaults --initialize-insecure --user=root \
+        --basedir=/usr --datadir=/data/mysql \
+    && rm -rf /data/mysql/*.pid /data/mysql/*.err
+
+WORKDIR /app
+COPY --from=build /workspace/target/lingxi-backend.jar /app/app.jar
+COPY nginx-front.conf /etc/nginx/nginx.conf
+COPY allinone-entrypoint.sh /usr/local/bin/allinone-entrypoint.sh
+# 兜底去除 CR：脚本在 Windows 上编辑过会导致 bash 报 bad interpreter
+RUN sed -i 's/\r$//' /usr/local/bin/allinone-entrypoint.sh \
+    && chmod +x /usr/local/bin/allinone-entrypoint.sh
+
+EXPOSE 8080
+
+ENTRYPOINT ["/usr/local/bin/allinone-entrypoint.sh"]

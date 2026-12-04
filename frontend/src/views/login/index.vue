@@ -174,7 +174,12 @@ const countdown = ref(0)
 const loginFormRef = ref()
 const registerFormRef = ref()
 
-const loginForm = reactive({ username: '', password: '' })
+// 演示部署：默认填入演示账号，打开登录页直接点「登录」即可进入。
+// 正式环境如不希望暴露默认口令，删除默认值或构建时覆盖 VITE_DEMO_* 环境变量。
+const loginForm = reactive({
+  username: import.meta.env.VITE_DEMO_USERNAME || 'admin',
+  password: import.meta.env.VITE_DEMO_PASSWORD || 'Admin@123'
+})
 const registerForm = reactive({ email: '', code: '', password: '' })
 
 let countdownTimer = null
