@@ -31,3 +31,19 @@ export function getTaskRun(id) {
 export function runTaskNow(id) {
   return request.post(`/agent/tasks/${id}/run`)
 }
+
+export function getTaskRunSteps(id) {
+  return request.get(`/agent/tasks/runs/${id}/steps`)
+}
+
+export function listTaskTools(id) {
+  return request.get(`/agent/tasks/${id}/tools`)
+}
+
+export function grantTaskTool(id, data) {
+  return request.post(`/agent/tasks/${id}/tools`, data)
+}
+
+export function revokeTaskTool(id, type, targetId) {
+  return request.delete(`/agent/tasks/${id}/tools/${type}/${targetId}`)
+}

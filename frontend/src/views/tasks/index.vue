@@ -232,14 +232,14 @@
 
         <el-form-item label="授权 Skills">
           <el-select v-model="form.skills" multiple collapse-tags placeholder="选择允许此任务自动执行的 Skills" style="width: 100%">
-            <el-option v-for="item in skillOptions" :key="item" :label="item" :value="item" />
+            <el-option v-for="item in skillFormOptions" :key="item.id" :label="item.name" :value="item.id" />
           </el-select>
           <div class="field-hint">选中的 Skills 可跳过人工确认，在后台自动执行。</div>
         </el-form-item>
 
         <el-form-item label="授权 MCP">
           <el-select v-model="form.mcps" multiple collapse-tags placeholder="选择允许此任务自动加载的 MCP Servers" style="width: 100%">
-            <el-option v-for="item in mcpOptions" :key="item" :label="item" :value="item" />
+            <el-option v-for="item in mcpFormOptions" :key="item.id" :label="item.name" :value="item.id" />
           </el-select>
           <div class="field-hint">未选中的 MCP Servers 不会在无人值守模式下加载。</div>
         </el-form-item>
@@ -255,6 +255,38 @@
         <el-button type="primary" :loading="saving" @click="submit">确认</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog
+      v-model="runDetailVisible"
+      title="运行详情"
+      width="760px"
+      append-to-body
+      destroy-on-close
+    >
+      <div v-if="runDetail" class="run-detail">
+        <div class="detail-meta">
+          <span>任务：{{ runDetail.taskName }}</span>
+          <span>状态：{{ runStatusOf(runDetail.status).label }}</span>
+          <span>轮次：{{ runDetail.rounds }}</span>
+          <span>触发：{{ runDetail.trigger }}</span>
+          <span>开始：{{ runDetail.startedAt }}</span>
+        </div>
+        <div v-if="runDetail.error" class="detail-error">{{ runDetail.error }}</div>
+        <h4 class="detail-title">运行步骤</h4>
+        <div v-if="loadingSteps" class="run-empty">步骤加载中…</div>
+        <div v-else-if="runSteps.length" class="step-list">
+          <div v-for="step in runSteps" :key="step.id" class="step-item">
+            <div class="step-head">
+              <span>第 {{ step.roundNo }} 轮 · {{ step.role }}</span>
+              <span v-if="step.toolName" class="step-tool">{{ step.toolType }} · {{ step.toolName }}</span>
+            </div>
+            <pre class="step-content">{{ step.content }}</pre>
+          </div>
+        </div>
+        <div v-else class="run-empty">该运行记录暂无步骤，结果如下：</div>
+        <pre v-if="!runSteps.length" class="step-content">{{ runDetail.result }}</pre>
+      </div>
+    </el-dialog>
   </div>
 </template>
 
@@ -266,7 +298,22 @@ import PageHeader from '@/components/PageHeader.vue'
 import TabStrip from '@/components/TabStrip.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import TablePager from '@/components/TablePager.vue'
-import { createTask, deleteTask, listTaskRuns, listTasks, runTaskNow, updateTask, updateTaskStatus } from '@/api/task'
+import {
+  createTask,
+  deleteTask,
+  getTaskRun,
+  getTaskRunSteps,
+  grantTaskTool,
+  listTaskRuns,
+  listTaskTools,
+  listTasks,
+  revokeTaskTool,
+  runTaskNow,
+  updateTask,
+  updateTaskStatus
+} from '@/api/task'
+import { listConnectors } from '@/api/connector'
+import { listSkills } from '@/api/skill'
 import { getToken, isTokenValid } from '@/utils/auth'
 import { fetchAllPages } from '@/utils/pagination'
 import { loadTaskRuns, saveTaskRuns } from '@/mock/account'
@@ -289,8 +336,25 @@ const runStatus = ref('all')
 const runTrigger = ref('all')
 const runRows = ref(loadTaskRuns())
 const backendMode = ref(hasBackendSession())
+const runDetailVisible = ref(false)
+const runDetail = ref(null)
+const runSteps = ref([])
+const loadingSteps = ref(false)
+const skillChoices = ref([])
+const mcpChoices = ref([])
 const page = ref(1)
 const pageSize = 10
+
+const skillFormOptions = computed(() =>
+  backendMode.value
+    ? skillChoices.value
+    : skillOptions.map(name => ({ id: name, name }))
+)
+const mcpFormOptions = computed(() =>
+  backendMode.value
+    ? mcpChoices.value
+    : mcpOptions.map(name => ({ id: name, name }))
+)
 
 const filteredRuns = computed(() =>
   runRows.value.filter(row => {
@@ -322,11 +386,80 @@ function resetRunFilters() {
   runTrigger.value = 'all'
 }
 
-function showRun(row) {
-  // alert 以 ESC / 关闭按钮退出时返回 rejected promise，必须 catch 否则控制台报未处理拒绝
-  ElMessageBox.alert(row.result, `${row.taskName} · 运行结果`, {
-    confirmButtonText: '知道了'
-  }).catch(() => {})
+async function showRun(row) {
+  runDetail.value = { ...row }
+  runSteps.value = []
+  runDetailVisible.value = true
+  if (!backendMode.value) return
+  loadingSteps.value = true
+  try {
+    const [detail, steps] = await Promise.all([
+      getTaskRun(row.id),
+      getTaskRunSteps(row.id)
+    ])
+    runDetail.value = {
+      ...mapRunVO(detail),
+      trigger: row.trigger,
+      result: row.result
+    }
+    runSteps.value = Array.isArray(steps) ? steps : []
+  } catch (error) {
+    // 请求层已统一提示错误，保留列表中的摘要供查看
+  } finally {
+    loadingSteps.value = false
+  }
+}
+
+async function loadToolChoices() {
+  if (!backendMode.value) return
+  try {
+    const [skills, connectors] = await Promise.all([
+      listSkills({ page: 1, size: 100 }),
+      listConnectors({ page: 1, size: 100 })
+    ])
+    skillChoices.value = (skills?.list || []).map(item => ({ id: item.id, name: item.name }))
+    mcpChoices.value = (connectors?.list || []).map(item => ({ id: item.id, name: item.name }))
+  } catch (error) {
+    skillChoices.value = []
+    mcpChoices.value = []
+  }
+}
+
+async function loadFormToolAuth(taskId) {
+  if (!backendMode.value || !taskId) {
+    form.skills = []
+    form.mcps = []
+    return
+  }
+  try {
+    const tools = await listTaskTools(taskId)
+    form.skills = (tools || []).filter(item => item.type === 'SKILL').map(item => item.targetId)
+    form.mcps = (tools || []).filter(item => item.type === 'MCP').map(item => item.targetId)
+  } catch (error) {
+    form.skills = []
+    form.mcps = []
+  }
+}
+
+async function syncToolAuth(taskId) {
+  if (!backendMode.value || !taskId) return
+  const current = await listTaskTools(taskId)
+  const currentSkills = current.filter(item => item.type === 'SKILL').map(item => item.targetId)
+  const currentMcps = current.filter(item => item.type === 'MCP').map(item => item.targetId)
+  const wantedSkills = form.skills.map(Number)
+  const wantedMcps = form.mcps.map(Number)
+  for (const id of currentSkills.filter(id => !wantedSkills.includes(id))) {
+    await revokeTaskTool(taskId, 'SKILL', id)
+  }
+  for (const id of currentMcps.filter(id => !wantedMcps.includes(id))) {
+    await revokeTaskTool(taskId, 'MCP', id)
+  }
+  for (const id of wantedSkills.filter(id => !currentSkills.includes(id))) {
+    await grantTaskTool(taskId, { type: 'SKILL', targetId: id })
+  }
+  for (const id of wantedMcps.filter(id => !currentMcps.includes(id))) {
+    await grantTaskTool(taskId, { type: 'MCP', targetId: id })
+  }
 }
 const saving = ref(false)
 const dialogVisible = ref(false)
@@ -426,6 +559,7 @@ async function loadRuns() {
 function openCreate() {
   editingId.value = null
   resetForm()
+  loadToolChoices()
   dialogVisible.value = true
 }
 
@@ -451,10 +585,11 @@ function useTemplate(item) {
     executeTime: item.executeTime,
     weekDays: item.weekDays || '1'
   })
+  loadToolChoices()
   dialogVisible.value = true
 }
 
-function openEdit(row) {
+async function openEdit(row) {
   editingId.value = row.id
   resetForm({
     name: row.name,
@@ -470,6 +605,7 @@ function openEdit(row) {
     jitterSeconds: row.jitterSeconds ?? 0,
     maxRounds: row.maxRounds ?? 50
   })
+  await Promise.all([loadToolChoices(), loadFormToolAuth(row.id)])
   dialogVisible.value = true
 }
 
@@ -492,12 +628,21 @@ async function submit() {
       jitterSeconds: form.jitterSeconds,
       maxRounds: form.maxRounds
     }
-    if (editingId.value) {
-      await updateTask(editingId.value, payload)
+    let taskId = editingId.value
+    if (taskId) {
+      await updateTask(taskId, payload)
       ElMessage.success('任务已更新')
     } else {
-      await createTask(payload)
+      const created = await createTask(payload)
+      taskId = created?.id
       ElMessage.success('任务已创建')
+    }
+    if (taskId) {
+      try {
+        await syncToolAuth(taskId)
+      } catch (error) {
+        ElMessage.warning('任务已保存，工具授权未同步，请稍后重试')
+      }
     }
     dialogVisible.value = false
     await loadTasks()
@@ -627,6 +772,7 @@ function formatTime(value) {
 onMounted(() => {
   loadRuns()
   loadTasks()
+  loadToolChoices()
 })
 
 onBeforeUnmount(() => {
