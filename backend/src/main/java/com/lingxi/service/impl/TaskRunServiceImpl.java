@@ -7,12 +7,15 @@ import com.lingxi.common.BusinessException;
 import com.lingxi.common.ResultCode;
 import com.lingxi.entity.AiTask;
 import com.lingxi.entity.AiTaskRun;
+import com.lingxi.entity.AiTaskRunStep;
 import com.lingxi.mapper.AiTaskMapper;
 import com.lingxi.mapper.AiTaskRunMapper;
+import com.lingxi.mapper.AiTaskRunStepMapper;
 import com.lingxi.schedule.PromptRenderer;
 import com.lingxi.security.SecurityUtils;
 import com.lingxi.service.TaskRunService;
 import com.lingxi.vo.PageResult;
+import com.lingxi.vo.TaskRunStepVO;
 import com.lingxi.vo.TaskRunVO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -38,6 +41,7 @@ public class TaskRunServiceImpl implements TaskRunService {
     private static final int MAX_PAGE_SIZE = 100;
 
     private final AiTaskRunMapper aiTaskRunMapper;
+    private final AiTaskRunStepMapper aiTaskRunStepMapper;
     private final AiTaskMapper aiTaskMapper;
     private final PromptRenderer promptRenderer;
 
@@ -161,15 +165,81 @@ public class TaskRunServiceImpl implements TaskRunService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public void finishFailure(Long runId, String error) {
+        finishFailure(runId, error, 1);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void finishFailure(Long runId, String error, int rounds) {
         aiTaskRunMapper.update(null, new LambdaUpdateWrapper<AiTaskRun>()
                 .eq(AiTaskRun::getId, runId)
                 .eq(AiTaskRun::getStatus, "RUNNING")
                 .set(AiTaskRun::getStatus, "FAILED")
-                .set(AiTaskRun::getRounds, 1)
+                .set(AiTaskRun::getRounds, Math.max(1, rounds))
                 .set(AiTaskRun::getError, truncate(error, 1024))
                 .set(AiTaskRun::getFinishedAt, LocalDateTime.now()));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void finishRoundLimit(Long runId, String summary, int rounds) {
+        LocalDateTime now = LocalDateTime.now();
+        aiTaskRunMapper.update(null, new LambdaUpdateWrapper<AiTaskRun>()
+                .eq(AiTaskRun::getId, runId)
+                .eq(AiTaskRun::getStatus, "RUNNING")
+                .set(AiTaskRun::getStatus, "ROUND_LIMIT")
+                .set(AiTaskRun::getRounds, Math.max(1, rounds))
+                .set(AiTaskRun::getResultSummary, summary)
+                .set(AiTaskRun::getError, "达到最大轮次")
+                .set(AiTaskRun::getFinishedAt, now));
+        AiTaskRun run = aiTaskRunMapper.selectById(runId);
+        if (run != null && StringUtils.hasText(summary)) {
+            aiTaskMapper.update(null, new LambdaUpdateWrapper<AiTask>()
+                    .eq(AiTask::getId, run.getTaskId())
+                    .set(AiTask::getLastOutput, summary)
+                    .set(AiTask::getUpdatedAt, now));
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void addStep(Long runId, int roundNo, String role, String content,
+                        String toolType, Long toolId, String toolName) {
+        AiTaskRunStep step = new AiTaskRunStep();
+        step.setRunId(runId);
+        step.setRoundNo(Math.max(0, roundNo));
+        step.setRole(role);
+        step.setContent(truncate(content, 12000));
+        step.setToolType(toolType);
+        step.setToolId(toolId);
+        step.setToolName(toolName);
+        aiTaskRunStepMapper.insert(step);
+    }
+
+    @Override
+    public List<TaskRunStepVO> listSteps(Long runId) {
+        AiTaskRun run = getEntity(runId);
+        if (!SecurityUtils.getUserId().equals(run.getUserId())) {
+            throw new BusinessException(ResultCode.TASK_NOT_OWNED);
+        }
+        return aiTaskRunStepMapper.selectList(new LambdaQueryWrapper<AiTaskRunStep>()
+                        .eq(AiTaskRunStep::getRunId, runId)
+                        .orderByAsc(AiTaskRunStep::getRoundNo, AiTaskRunStep::getId))
+                .stream()
+                .map(step -> {
+                    TaskRunStepVO vo = new TaskRunStepVO();
+                    vo.setId(step.getId());
+                    vo.setRoundNo(step.getRoundNo());
+                    vo.setRole(step.getRole());
+                    vo.setContent(step.getContent());
+                    vo.setToolType(step.getToolType());
+                    vo.setToolId(step.getToolId());
+                    vo.setToolName(step.getToolName());
+                    vo.setCreatedAt(step.getCreatedAt());
+                    return vo;
+                })
+                .collect(Collectors.toList());
     }
 
     @Override

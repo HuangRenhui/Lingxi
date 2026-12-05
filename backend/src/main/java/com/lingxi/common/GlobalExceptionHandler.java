@@ -63,6 +63,7 @@ public class GlobalExceptionHandler {
             ResultCode.FORBIDDEN.getCode(),
             ResultCode.ACCOUNT_DISABLED.getCode(),
             ResultCode.TASK_NOT_OWNED.getCode(),
+            ResultCode.TASK_TOOL_NOT_AUTHORIZED.getCode(),
             ResultCode.APPLICATION_NOT_OWNED.getCode(),
             ResultCode.API_KEY_NOT_OWNED.getCode(),
             ResultCode.NOTIFICATION_NOT_OWNED.getCode(),

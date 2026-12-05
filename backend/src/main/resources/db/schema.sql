@@ -71,6 +71,52 @@ CREATE TABLE IF NOT EXISTS ai_task_run (
   DEFAULT CHARSET = utf8mb4
   COLLATE = utf8mb4_general_ci COMMENT = '任务运行实例';
 
+CREATE TABLE IF NOT EXISTS ai_task_run_step (
+    id          BIGINT        NOT NULL AUTO_INCREMENT COMMENT '主键',
+    run_id      BIGINT        NOT NULL COMMENT '运行实例 ID',
+    round_no    INT           NOT NULL DEFAULT 0 COMMENT '轮次，0 为准备阶段',
+    role        VARCHAR(16)   NOT NULL COMMENT 'system/user/assistant/tool/error',
+    content     TEXT                   NULL COMMENT '步骤内容',
+    tool_type   VARCHAR(16)            DEFAULT NULL COMMENT 'SKILL / MCP',
+    tool_id     BIGINT                 DEFAULT NULL COMMENT '工具 ID',
+    tool_name   VARCHAR(128)           DEFAULT NULL COMMENT '工具名称快照',
+    created_at  DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    PRIMARY KEY (id),
+    KEY idx_run_step (run_id, round_no, id)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT = '任务运行步骤';
+
+CREATE TABLE IF NOT EXISTS ai_task_skill_auth (
+    id          BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    task_id     BIGINT       NOT NULL COMMENT '任务 ID',
+    user_id     BIGINT       NOT NULL COMMENT '属主用户',
+    skill_id    BIGINT       NOT NULL COMMENT '技能 ID',
+    skill_name  VARCHAR(128) NOT NULL DEFAULT '' COMMENT '授权时技能名称快照',
+    created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    deleted     TINYINT      NOT NULL DEFAULT 0 COMMENT '逻辑删除',
+    PRIMARY KEY (id),
+    KEY idx_task_skill (task_id, deleted),
+    KEY idx_task_skill_user (user_id, deleted)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT = '任务技能授权';
+
+CREATE TABLE IF NOT EXISTS ai_task_mcp_auth (
+    id          BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    task_id     BIGINT       NOT NULL COMMENT '任务 ID',
+    user_id     BIGINT       NOT NULL COMMENT '属主用户',
+    mcp_id      BIGINT       NOT NULL COMMENT '连接器 ID',
+    mcp_name    VARCHAR(128) NOT NULL DEFAULT '' COMMENT '授权时连接器名称快照',
+    created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    deleted     TINYINT      NOT NULL DEFAULT 0 COMMENT '逻辑删除',
+    PRIMARY KEY (id),
+    KEY idx_task_mcp (task_id, deleted),
+    KEY idx_task_mcp_user (user_id, deleted)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT = '任务 MCP 授权';
+
 CREATE TABLE IF NOT EXISTS ai_application (
     id          BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
     user_id     BIGINT       NOT NULL COMMENT '属主用户',

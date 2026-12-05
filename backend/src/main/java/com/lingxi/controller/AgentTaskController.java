@@ -4,11 +4,15 @@ import com.lingxi.common.Result;
 import com.lingxi.vo.PageResult;
 import com.lingxi.dto.TaskCreateRequest;
 import com.lingxi.dto.TaskStatusRequest;
+import com.lingxi.dto.TaskToolAuthRequest;
 import com.lingxi.dto.TaskUpdateRequest;
 import com.lingxi.schedule.TaskRunExecutor;
 import com.lingxi.service.AgentTaskService;
 import com.lingxi.service.TaskRunService;
+import com.lingxi.service.TaskToolAuthService;
+import com.lingxi.vo.TaskRunStepVO;
 import com.lingxi.vo.TaskRunVO;
+import com.lingxi.vo.TaskToolAuthVO;
 import com.lingxi.vo.TaskVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -36,13 +40,16 @@ public class AgentTaskController {
 
     private final AgentTaskService agentTaskService;
     private final TaskRunService taskRunService;
+    private final TaskToolAuthService taskToolAuthService;
     private final TaskRunExecutor taskRunExecutor;
 
     public AgentTaskController(AgentTaskService agentTaskService,
                                TaskRunService taskRunService,
+                               TaskToolAuthService taskToolAuthService,
                                TaskRunExecutor taskRunExecutor) {
         this.agentTaskService = agentTaskService;
         this.taskRunService = taskRunService;
+        this.taskToolAuthService = taskToolAuthService;
         this.taskRunExecutor = taskRunExecutor;
     }
 
@@ -66,6 +73,34 @@ public class AgentTaskController {
     @Operation(summary = "任务运行详情")
     public Result<TaskRunVO> getRun(@PathVariable Long id) {
         return Result.success(taskRunService.get(id));
+    }
+
+    @GetMapping("/runs/{id}/steps")
+    @Operation(summary = "任务运行步骤")
+    public Result<java.util.List<TaskRunStepVO>> listRunSteps(@PathVariable Long id) {
+        return Result.success(taskRunService.listSteps(id));
+    }
+
+    @GetMapping("/{id}/tools")
+    @Operation(summary = "任务工具授权列表")
+    public Result<java.util.List<TaskToolAuthVO>> listTools(@PathVariable Long id) {
+        return Result.success(taskToolAuthService.list(id));
+    }
+
+    @PostMapping("/{id}/tools")
+    @Operation(summary = "授予任务工具权限")
+    public Result<Void> grantTool(@PathVariable Long id, @Valid @RequestBody TaskToolAuthRequest request) {
+        taskToolAuthService.grant(id, request);
+        return Result.success();
+    }
+
+    @DeleteMapping("/{id}/tools/{type}/{targetId}")
+    @Operation(summary = "撤销任务工具权限")
+    public Result<Void> revokeTool(@PathVariable Long id,
+                                   @PathVariable String type,
+                                   @PathVariable Long targetId) {
+        taskToolAuthService.revoke(id, type, targetId);
+        return Result.success();
     }
 
     @GetMapping("/{id}")

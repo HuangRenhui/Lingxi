@@ -3,6 +3,7 @@ package com.lingxi.service;
 import com.lingxi.entity.AiTask;
 import com.lingxi.entity.AiTaskRun;
 import com.lingxi.vo.PageResult;
+import com.lingxi.vo.TaskRunStepVO;
 import com.lingxi.vo.TaskRunVO;
 
 import java.time.LocalDateTime;
@@ -36,6 +37,19 @@ public interface TaskRunService {
 
     /** 执行失败回写，RUNNING → FAILED。 */
     void finishFailure(Long runId, String error);
+
+    /** 执行失败回写并指定已消耗轮次。 */
+    void finishFailure(Long runId, String error, int rounds);
+
+    /** 达到轮次上限回写，RUNNING → ROUND_LIMIT。 */
+    void finishRoundLimit(Long runId, String summary, int rounds);
+
+    /** 追加运行步骤，用于多轮轨迹回看。 */
+    void addStep(Long runId, int roundNo, String role, String content,
+                 String toolType, Long toolId, String toolName);
+
+    /** 当前用户的运行步骤，按轮次和时间排序。 */
+    List<TaskRunStepVO> listSteps(Long runId);
 
     /** 将超时的 RUNNING 记录收敛为 FAILED。 */
     int recoverStaleRuns(LocalDateTime threshold);
