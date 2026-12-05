@@ -56,6 +56,9 @@ lingxi:
     max-session-hours: 168
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
+  payment:
+    # 支付回调 HMAC-SHA256 密钥；未配置时回调一律拒绝，生产必须通过环境变量注入
+    callback-secret: ${PAYMENT_CALLBACK_SECRET:}
   # 定时任务开关：TaskSchedulerService / SubscriptionRenewalJob 通过该键决定是否注册 Bean。
   # 此前所有 yml 都没有这个键，「无人值守任务」与「订阅自动续费」在生产静默不执行。
   scheduler:
