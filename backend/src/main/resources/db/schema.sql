@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS ai_task (
     prompt_template  TEXT         NOT NULL COMMENT '提示词模板',
     model            VARCHAR(64)  NOT NULL COMMENT '执行模型',
     run_location     VARCHAR(16)  NOT NULL DEFAULT 'CLOUD' COMMENT 'CLOUD / LOCAL',
+    device_id        BIGINT                DEFAULT NULL COMMENT '本机执行绑定的设备 ID',
     timezone         VARCHAR(64)  NOT NULL DEFAULT 'Asia/Shanghai' COMMENT 'IANA 时区',
     schedule_type    VARCHAR(16)  NOT NULL DEFAULT 'DAILY' COMMENT 'INTERVAL/HOURLY/DAILY/WEEKLY/CRON',
     cron_expr        VARCHAR(64)           DEFAULT NULL COMMENT 'cron 表达式',

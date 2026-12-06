@@ -10,7 +10,7 @@ import org.springframework.web.socket.handler.TextWebSocketHandler;
 import org.springframework.web.util.UriComponentsBuilder;
 
 /**
- * 设备反向通道：握手时校验配对令牌，连接期间只接收心跳文本。
+ * 设备反向通道：握手时校验配对令牌，连接期间接收心跳与任务结果消息。
  */
 @Component
 @RequiredArgsConstructor
@@ -34,7 +34,7 @@ public class DeviceWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     protected void handleTextMessage(WebSocketSession session, TextMessage message) throws Exception {
-        pairService.touch(session);
+        pairService.handleDeviceMessage(session, message.getPayload());
     }
 
     @Override

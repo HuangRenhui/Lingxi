@@ -25,6 +25,8 @@ public class TaskVO implements Serializable {
 
     private String runLocation;
 
+    private Long deviceId;
+
     private String timezone;
 
     private String scheduleType;

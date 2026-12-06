@@ -38,6 +38,9 @@ public class TaskCreateRequest {
     @Schema(description = "运行位置：CLOUD 云端 / LOCAL 这台设备", example = "CLOUD")
     private String runLocation;
 
+    @Schema(description = "本机执行绑定的设备 ID")
+    private Long deviceId;
+
     @Size(max = 64, message = "时区不能超过 64 个字符")
     @Pattern(regexp = "^(?:[A-Za-z][A-Za-z0-9_+\\-]*(/[A-Za-z0-9_+\\-]+)*)?$", message = "时区格式不正确，应为 IANA 时区")
     @Schema(description = "IANA 时区", example = "Asia/Shanghai")

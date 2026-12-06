@@ -6,7 +6,9 @@ import com.lingxi.common.ResultCode;
 import com.lingxi.dto.TaskCreateRequest;
 import com.lingxi.dto.TaskUpdateRequest;
 import com.lingxi.entity.AiTask;
+import com.lingxi.entity.UserDevice;
 import com.lingxi.mapper.AiTaskMapper;
+import com.lingxi.mapper.UserDeviceMapper;
 import com.lingxi.security.SecurityUtils;
 import com.lingxi.service.AgentTaskService;
 import com.lingxi.service.SensitiveWordService;
@@ -43,10 +45,14 @@ public class AgentTaskServiceImpl implements AgentTaskService {
             new HashSet<>(Arrays.asList("INTERVAL", "HOURLY", "DAILY", "WEEKLY", "CRON"));
 
     private final AiTaskMapper aiTaskMapper;
+    private final UserDeviceMapper userDeviceMapper;
     private final SensitiveWordService sensitiveWordService;
 
-    public AgentTaskServiceImpl(AiTaskMapper aiTaskMapper, SensitiveWordService sensitiveWordService) {
+    public AgentTaskServiceImpl(AiTaskMapper aiTaskMapper,
+                                UserDeviceMapper userDeviceMapper,
+                                SensitiveWordService sensitiveWordService) {
         this.aiTaskMapper = aiTaskMapper;
+        this.userDeviceMapper = userDeviceMapper;
         this.sensitiveWordService = sensitiveWordService;
     }
 
@@ -85,6 +91,7 @@ public class AgentTaskServiceImpl implements AgentTaskService {
         // 可选字段统一在这里补默认值，保证后续调度器读取任务时字段完整；
         // 补值后仍会经过 validate 校验，非法组合不会被保存。
         task.setRunLocation(defaultIfBlank(request.getRunLocation(), "CLOUD"));
+        task.setDeviceId("LOCAL".equals(task.getRunLocation()) ? request.getDeviceId() : null);
         task.setTimezone(defaultIfBlank(request.getTimezone(), "Asia/Shanghai"));
         task.setScheduleType(defaultIfBlank(request.getScheduleType(), "DAILY"));
         task.setCronExpr(request.getCronExpr());
@@ -131,6 +138,12 @@ public class AgentTaskServiceImpl implements AgentTaskService {
         if (request.getRunLocation() != null) {
             task.setRunLocation(request.getRunLocation());
             update.set(AiTask::getRunLocation, task.getRunLocation());
+        }
+        if (request.getDeviceId() != null
+                || (request.getRunLocation() != null && "CLOUD".equals(request.getRunLocation()))) {
+            Long deviceId = "LOCAL".equals(task.getRunLocation()) ? request.getDeviceId() : null;
+            task.setDeviceId(deviceId);
+            update.set(AiTask::getDeviceId, deviceId);
         }
         if (request.getTimezone() != null) {
             task.setTimezone(request.getTimezone());
@@ -234,6 +247,20 @@ public class AgentTaskServiceImpl implements AgentTaskService {
         }
         if (!RUN_LOCATIONS.contains(task.getRunLocation())) {
             throw new BusinessException(ResultCode.TASK_SCHEDULE_INVALID);
+        }
+        if ("LOCAL".equals(task.getRunLocation())) {
+            if (task.getDeviceId() == null) {
+                throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "本机执行必须选择设备");
+            }
+            UserDevice device = userDeviceMapper.selectById(task.getDeviceId());
+            if (device == null) {
+                throw new BusinessException(ResultCode.DEVICE_NOT_FOUND);
+            }
+            if (!SecurityUtils.getUserId().equals(device.getUserId())) {
+                throw new BusinessException(ResultCode.DEVICE_NOT_OWNED);
+            }
+        } else {
+            task.setDeviceId(null);
         }
         if (!SCHEDULE_TYPES.contains(task.getScheduleType())) {
             throw new BusinessException(ResultCode.TASK_SCHEDULE_INVALID);

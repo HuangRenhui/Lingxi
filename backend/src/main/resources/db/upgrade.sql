@@ -116,7 +116,23 @@ EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
 
 -- ---------------------------------------------------------------------------
--- 4.3 多轮编排相关表
+-- 4.3 任务补本机执行设备字段
+-- ---------------------------------------------------------------------------
+SET @ddl = (
+    SELECT IF(COUNT(*) = 0,
+        'ALTER TABLE ai_task ADD COLUMN device_id BIGINT DEFAULT NULL COMMENT ''本机执行绑定的设备 ID''',
+        'SELECT 1')
+    FROM information_schema.columns
+    WHERE table_schema = DATABASE()
+      AND table_name = 'ai_task'
+      AND column_name = 'device_id'
+);
+PREPARE stmt FROM @ddl;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+-- ---------------------------------------------------------------------------
+-- 4.4 多轮编排相关表
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS ai_task_run_step (
     id          BIGINT        NOT NULL AUTO_INCREMENT COMMENT '主键',

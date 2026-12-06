@@ -33,6 +33,9 @@ public class AiTask implements Serializable {
     /** CLOUD / LOCAL */
     private String runLocation;
 
+    /** 本机执行绑定的设备 ID */
+    private Long deviceId;
+
     /** IANA 时区，如 Asia/Shanghai */
     private String timezone;
 

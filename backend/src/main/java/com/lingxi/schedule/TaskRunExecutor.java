@@ -8,6 +8,7 @@ import com.lingxi.entity.AiTask;
 import com.lingxi.entity.AiTaskRun;
 import com.lingxi.service.ModelGatewayService;
 import com.lingxi.service.TaskRunService;
+import com.lingxi.service.impl.DevicePairService;
 import com.lingxi.service.TaskToolAuthService;
 import com.lingxi.vo.ChatCompletionVO;
 import com.lingxi.vo.TaskRunVO;
@@ -36,6 +37,7 @@ public class TaskRunExecutor {
 
     private final TaskRunService taskRunService;
     private final TaskToolAuthService taskToolAuthService;
+    private final DevicePairService devicePairService;
     private final ModelGatewayService modelGatewayService;
 
     @Value("${lingxi.scheduler.run-stale-minutes:10}")
@@ -71,11 +73,22 @@ public class TaskRunExecutor {
             return;
         }
         AiTaskRun run = taskRunService.getEntity(runId);
+        AiTask task = taskRunService.getTask(run.getTaskId());
         if ("LOCAL_RUNNER".equals(run.getChannel())) {
-            taskRunService.finishFailure(runId, "本机执行通道尚未接入", 1);
+            if (task.getDeviceId() == null) {
+                taskRunService.finishFailure(runId, "本机任务未绑定设备", 1);
+                return;
+            }
+            boolean dispatched = devicePairService.dispatchTask(run.getUserId(), task.getDeviceId(),
+                    runId, run.getPromptFinal(), task.getModel());
+            if (!dispatched) {
+                taskRunService.finishFailure(runId, "本机设备不在线", 1);
+                return;
+            }
+            taskRunService.addStep(runId, 0, "system", "已下发至本机设备 " + task.getDeviceId(),
+                    "DEVICE", task.getDeviceId(), null);
             return;
         }
-        AiTask task = taskRunService.getTask(run.getTaskId());
         int maxRounds = clampRounds(task.getMaxRounds());
         List<TaskToolAuthVO> tools = taskToolAuthService.listActiveForRun(run.getUserId(), task.getId());
         String systemPrompt = systemPrompt(tools);

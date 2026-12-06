@@ -29,6 +29,9 @@ public class TaskUpdateRequest {
     @Pattern(regexp = "^(?:CLOUD|LOCAL)?$", message = "运行位置仅支持 CLOUD / LOCAL")
     private String runLocation;
 
+    @Schema(description = "本机执行绑定的设备 ID；运行位置改为 CLOUD 时忽略")
+    private Long deviceId;
+
     @Size(max = 64, message = "时区不能超过 64 个字符")
     @Pattern(regexp = "^(?:[A-Za-z][A-Za-z0-9_+\\-]*(/[A-Za-z0-9_+\\-]+)*)?$", message = "时区格式不正确，应为 IANA 时区")
     private String timezone;
