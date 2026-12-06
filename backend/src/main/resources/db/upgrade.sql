@@ -175,9 +175,34 @@ CREATE TABLE IF NOT EXISTS ai_task_mcp_auth (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT = '任务 MCP 授权';
 
 -- ---------------------------------------------------------------------------
+-- 4.5 退款申请单表（管理端退款审核）
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS refund_request (
+    id          BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    refund_no   VARCHAR(32)    NOT NULL COMMENT '退款单号，对外展示且唯一',
+    order_no    VARCHAR(32)    NOT NULL COMMENT '关联订单号',
+    user_id     BIGINT         NOT NULL COMMENT '申请用户',
+    amount      DECIMAL(18, 6) NOT NULL DEFAULT 0 COMMENT '退款金额（积分），与订单金额一致',
+    type        VARCHAR(16)    NOT NULL DEFAULT 'CONSUME' COMMENT '订单类型快照：RECHARGE/SUBSCRIPTION/CONSUME/REDEEM',
+    reason      VARCHAR(255)   NOT NULL COMMENT '退款原因',
+    status      VARCHAR(16)    NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING/APPROVED/REJECTED',
+    applied_at  DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '申请时间',
+    handled_at  DATETIME                DEFAULT NULL COMMENT '审核时间',
+    handle_note VARCHAR(255)            DEFAULT NULL COMMENT '审核备注：退款说明或拒绝原因',
+    created_at  DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at  DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    deleted     TINYINT        NOT NULL DEFAULT 0 COMMENT '逻辑删除',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_refund_request_no (refund_no),
+    KEY idx_refund_request_status (status, deleted, id),
+    KEY idx_refund_request_user (user_id, deleted, id),
+    CONSTRAINT fk_refund_request_user FOREIGN KEY (user_id) REFERENCES sys_user (id)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT = '退款申请单';
+
+-- ---------------------------------------------------------------------------
 -- 5. 升级后校验
 -- ---------------------------------------------------------------------------
 SELECT table_name
 FROM information_schema.tables
 WHERE table_schema = DATABASE()
-  AND table_name IN ('user_coupon', 'marketing_coupon', 'billing_rule', 'artifact', 'model_channel');
+  AND table_name IN ('user_coupon', 'marketing_coupon', 'billing_rule', 'artifact', 'model_channel', 'refund_request');

@@ -42,3 +42,6 @@ docs/_src/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# CodeBuddy
+.codebuddy/

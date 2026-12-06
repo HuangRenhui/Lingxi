@@ -86,6 +86,15 @@ VALUES (1, 'LX202611180006', 1, '专业版订阅 · 月付', 'SUBSCRIPTION', 68.
        (4, 'LX202611130009', 1, '积分充值', 'RECHARGE', 50.000000, 'WECHAT', 'PENDING',
         NULL, 0);
 
+INSERT IGNORE INTO refund_request (id, refund_no, order_no, user_id, amount, type, reason, status,
+                                   applied_at, handled_at, handle_note, deleted)
+VALUES (1, 'RF202611180001', 'LX202611180006', 1, 68.000000, 'SUBSCRIPTION', '重复购买，需要退回本月订阅费用', 'PENDING',
+        DATE_SUB(NOW(), INTERVAL 20 HOUR), NULL, NULL, 0),
+       (2, 'RF202611160002', 'LX202611150003', 1, 8.400000, 'CONSUME', '视频任务未出片，申请退回积分', 'PENDING',
+        DATE_SUB(NOW(), INTERVAL 3 DAY), NULL, NULL, 0),
+       (3, 'RF202611170003', 'LX202611170012', 1, 200.000000, 'RECHARGE', '充值金额选错，未产生消费', 'REJECTED',
+        DATE_SUB(NOW(), INTERVAL 2 DAY), DATE_SUB(NOW(), INTERVAL 1 DAY), '已核实充值积分已使用，不予退款', 0);
+
 INSERT IGNORE INTO usage_record (id, user_id, request_id, service, operation, model, status_code,
                                  duration_ms, input_tokens, output_tokens, cached_tokens, unit_count,
                                  cost_amount, charge_credits, balance_after, channel_id, error_message,

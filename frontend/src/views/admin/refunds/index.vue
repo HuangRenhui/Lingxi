@@ -21,9 +21,9 @@
     <section v-if="tab === 'refund'" class="panel table-panel">
       <div class="table-head">
         <h3>退款申请</h3>
-        <span>共 {{ refunds.length }} 条，待处理 {{ stats.pending }} 条</span>
+        <span>共 {{ refundTotal }} 条，待处理 {{ stats.pending }} 条</span>
       </div>
-      <el-table :data="refundPaged" size="small">
+      <el-table :data="refundPaged" v-loading="refundLoading" size="small">
         <el-table-column prop="appliedAt" label="申请时间" width="150" />
         <el-table-column label="订单号" min-width="170">
           <template #default="{ row }">
@@ -72,7 +72,7 @@
           <div class="table-empty">没有退款申请</div>
         </template>
       </el-table>
-      <TablePager v-model:page="refundPage" :total="refunds.length" />
+      <TablePager v-model:page="refundPage" :total="refundTotal" />
     </section>
 
     <section v-else class="panel table-panel">
@@ -161,7 +161,7 @@
       </el-form>
       <template #footer>
         <el-button round @click="handleVisible = false">取消</el-button>
-        <el-button round :type="handleStatus === 'APPROVED' ? 'primary' : 'danger'" @click="confirmHandle">
+        <el-button round :type="handleStatus === 'APPROVED' ? 'primary' : 'danger'" :loading="handleLoading" @click="confirmHandle">
           确认{{ handleStatus === 'APPROVED' ? '退款' : '拒绝' }}
         </el-button>
       </template>
@@ -178,10 +178,12 @@ import StatCard from '@/components/StatCard.vue'
 import TabStrip from '@/components/TabStrip.vue'
 import TablePager from '@/components/TablePager.vue'
 import { getReconciliation } from '@/api/adminReconciliation'
+import { listAdminRefunds, reviewAdminRefund } from '@/api/adminRefunds'
 import { loadOrders } from '@/mock/account'
 import { loadReconciliations } from '@/mock/admin-extra'
 import { handleRefund, listRefunds } from '@/mock/platform'
 import { downloadCsv } from '@/utils/csv'
+import { fetchAllPages } from '@/utils/pagination'
 
 const tabs = [
   { key: 'refund', label: '退款申请' },
@@ -189,7 +191,12 @@ const tabs = [
 ]
 
 const tab = ref('refund')
-const refunds = ref(listRefunds())
+const refunds = ref([])
+const refundTotal = ref(0)
+const refundStats = ref(null)
+const backendMode = ref(false)
+const refundLoading = ref(false)
+const handleLoading = ref(false)
 const reconciliations = ref(loadReconciliations())
 const handleVisible = ref(false)
 const handleStatus = ref('APPROVED')
@@ -206,8 +213,11 @@ const reconcileLoading = ref(false)
 const reconcileTotal = ref(null)
 const pageSize = 10
 
+// 后端已分页时直接渲染当前页；演示数据仍是全量数组，保持本地切片
 const refundPaged = computed(() =>
-  refunds.value.slice((refundPage.value - 1) * pageSize, refundPage.value * pageSize)
+  backendMode.value
+    ? refunds.value
+    : refunds.value.slice((refundPage.value - 1) * pageSize, refundPage.value * pageSize)
 )
 
 const reconciliationPaged = computed(() =>
@@ -218,10 +228,21 @@ const reconciliationPaged = computed(() =>
 )
 
 const stats = computed(() => {
+  const diffCount = reconciliations.value.filter(item => item.status !== 'BALANCED').length
+  if (backendMode.value && refundStats.value) {
+    const refundedAmount = Number(refundStats.value.approvedAmount || 0)
+    const paidTotal = Number(refundStats.value.paidAmount || 0)
+    const base = Math.max(paidTotal, refundedAmount)
+    return {
+      pending: Number(refundStats.value.pending || 0),
+      refundedAmount,
+      rate: base > 0 ? ((refundedAmount / base) * 100).toFixed(1) : '0.0',
+      diffCount
+    }
+  }
   const pending = refunds.value.filter(item => item.status === 'PENDING').length
   const approved = refunds.value.filter(item => item.status === 'APPROVED')
   const refundedAmount = approved.reduce((sum, item) => sum + (Number(item.amount) || 0), 0)
-  const diffCount = reconciliations.value.filter(item => item.status !== 'BALANCED').length
   // 退款率分母取已支付订单总额，缺失时退回退款金额本身，避免硬编码与除零
   const paidTotal = loadOrders()
     .filter(order => order.status === 'paid')
@@ -254,16 +275,71 @@ function openHandle(row, status) {
   handleVisible.value = true
 }
 
-function confirmHandle() {
+function normalizeRefund(row) {
+  return {
+    id: row.id,
+    orderId: row.orderNo,
+    user: row.nickname || row.username || `用户 ${row.userId}`,
+    username: row.username,
+    amount: Number(row.amount) || 0,
+    type: row.type,
+    reason: row.reason,
+    status: row.status,
+    appliedAt: String(row.appliedAt || '—').slice(0, 16),
+    handledAt: row.handledAt ? String(row.handledAt).slice(0, 16) : null,
+    note: row.note
+  }
+}
+
+async function loadRefundsData() {
+  refundLoading.value = true
+  try {
+    const result = await listAdminRefunds({ page: refundPage.value, size: pageSize })
+    // Mock 适配器对被拦截的未知路径返回空 data，视为后端不可用
+    if (!result || !Array.isArray(result.list)) throw new Error('退款接口不可用')
+    backendMode.value = true
+    refunds.value = (result?.list || []).map(normalizeRefund)
+    refundTotal.value = Number(result?.total || 0)
+    refundStats.value = result || null
+  } catch (error) {
+    // 后端不可用时退回本地演示数据，与对账 Tab 的处理保持一致
+    backendMode.value = false
+    refunds.value = listRefunds()
+    refundTotal.value = refunds.value.length
+    refundStats.value = null
+  } finally {
+    refundLoading.value = false
+  }
+}
+
+async function confirmHandle() {
   if (!current.value) return
   if (handleStatus.value === 'REJECTED' && !note.value.trim()) {
     ElMessage.warning('请填写拒绝原因')
     return
   }
-  handleRefund(current.value.id, handleStatus.value, note.value.trim())
-  refunds.value = listRefunds()
-  handleVisible.value = false
-  ElMessage.success(handleStatus.value === 'APPROVED' ? '已同意退款' : '已拒绝退款')
+  handleLoading.value = true
+  try {
+    if (backendMode.value) {
+      await reviewAdminRefund(current.value.id, {
+        status: handleStatus.value,
+        note: note.value.trim()
+      })
+      handleVisible.value = false
+      await loadRefundsData()
+      ElMessage.success(handleStatus.value === 'APPROVED' ? '已同意退款' : '已拒绝退款')
+    } else {
+      handleRefund(current.value.id, handleStatus.value, note.value.trim())
+      refunds.value = listRefunds()
+      refundTotal.value = refunds.value.length
+      handleVisible.value = false
+      ElMessage.success('已按演示模式处理')
+    }
+  } catch (error) {
+    ElMessage.error('审核失败，请稍后重试')
+  } finally {
+    handleLoading.value = false
+  }
 }
 
 function showNote(row) {
@@ -299,17 +375,29 @@ async function loadReconciliation() {
 watch(tab, value => {
   if (value === 'reconcile') loadReconciliation()
 })
+watch(refundPage, loadRefundsData)
 
 onMounted(() => {
+  loadRefundsData()
   if (tab.value === 'reconcile') loadReconciliation()
 })
 
-function exportCsv() {
+async function exportCsv() {
   if (tab.value === 'refund') {
+    let rows = refunds.value
+    if (backendMode.value) {
+      try {
+        const result = await fetchAllPages(params => listAdminRefunds(params))
+        rows = (result?.list || []).map(normalizeRefund)
+      } catch (error) {
+        ElMessage.error('导出失败，请稍后重试')
+        return
+      }
+    }
     downloadCsv(
       `退款单-${dayjs().format('YYYYMMDD')}.csv`,
       ['申请时间', '订单号', '用户', '类型', '金额', '原因', '状态'],
-      refunds.value.map(item => [
+      rows.map(item => [
         item.appliedAt,
         item.orderId,
         item.user,

@@ -76,6 +76,8 @@ public enum ResultCode {
     /* 钱包：8801-8899 */
     WALLET_NOT_FOUND(8801, "钱包账户不存在"),
     INSUFFICIENT_BALANCE(8802, "积分余额不足"),
+    REFUND_NOT_FOUND(8803, "退款申请不存在"),
+    REFUND_STATUS_INVALID(8804, "退款申请状态不支持该操作"),
 
     /* 订阅：8901-8999 */
     SUBSCRIPTION_NOT_FOUND(8901, "订阅不存在"),
