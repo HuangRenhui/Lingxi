@@ -77,20 +77,43 @@
 
     <section v-else class="panel table-panel">
       <div class="table-head">
-        <h3>日终对账</h3>
-        <span>应收为系统金额，实收为渠道账单金额</span>
+        <h3>用量对账</h3>
+        <div class="reconcile-filters">
+          <el-date-picker
+            v-model="reconcileRange"
+            type="daterange"
+            value-format="YYYY-MM-DD"
+            start-placeholder="开始日期"
+            end-placeholder="结束日期"
+            size="small"
+          />
+          <el-select v-model="reconcileGroup" size="small" class="reconcile-group">
+            <el-option label="按模型" value="MODEL" />
+            <el-option label="按用户" value="USER" />
+            <el-option label="按日期" value="DAY" />
+          </el-select>
+          <el-button round size="small" :loading="reconcileLoading" @click="loadReconciliation">查询</el-button>
+          <span class="muted">
+            合计收费 {{ reconcileTotal ? money(reconcileTotal.chargeCredits) : '0.00' }} ·
+            已扣 {{ reconcileTotal ? money(reconcileTotal.walletConsume) : '0.00' }} ·
+            差异 {{ reconcileTotal ? money(reconcileTotal.difference) : '0.00' }}
+          </span>
+        </div>
       </div>
-      <el-table :data="reconciliationPaged" size="small">
-        <el-table-column prop="date" label="账单日期" width="130" />
-        <el-table-column prop="channel" label="支付渠道" width="130" />
+      <el-table :data="reconciliationPaged" v-loading="reconcileLoading" size="small">
+        <el-table-column prop="date" label="对账日期" width="130" />
+        <el-table-column prop="channel" label="统计维度" min-width="160" />
+        <el-table-column label="调用数" width="90">
+          <template #default="{ row }">{{ row.usageCount ?? '—' }}</template>
+        </el-table-column>
         <el-table-column label="应收" width="130">
           <template #default="{ row }">
-            <span class="money">¥{{ money(row.receivable) }}</span>
+            <span class="money">{{ money(row.receivable) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="实收" width="130">
+        <el-table-column label="已扣" width="130">
           <template #default="{ row }">
-            <span class="money">¥{{ money(row.received) }}</span>
+            <span class="money">{{ money(row.received) }}</span>
           </template>
         </el-table-column>
         <el-table-column label="差异" width="120">
@@ -107,12 +130,9 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="120">
+        <el-table-column label="说明" width="120">
           <template #default="{ row }">
-            <el-button v-if="row.status !== 'BALANCED'" link size="small" @click="markBalanced(row)">
-              标记已核销
-            </el-button>
-            <span v-else class="muted">—</span>
+            <span class="muted">{{ row.status === 'BALANCED' ? '一致' : '待核查' }}</span>
           </template>
         </el-table-column>
         <template #empty>
@@ -150,15 +170,16 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import dayjs from 'dayjs'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import TabStrip from '@/components/TabStrip.vue'
 import TablePager from '@/components/TablePager.vue'
+import { getReconciliation } from '@/api/adminReconciliation'
 import { loadOrders } from '@/mock/account'
-import { loadReconciliations, saveReconciliations } from '@/mock/admin-extra'
+import { loadReconciliations } from '@/mock/admin-extra'
 import { handleRefund, listRefunds } from '@/mock/platform'
 import { downloadCsv } from '@/utils/csv'
 
@@ -176,6 +197,13 @@ const current = ref(null)
 const note = ref('')
 const refundPage = ref(1)
 const reconciliationPage = ref(1)
+const reconcileRange = ref([
+  dayjs().subtract(6, 'day').format('YYYY-MM-DD'),
+  dayjs().format('YYYY-MM-DD')
+])
+const reconcileGroup = ref('MODEL')
+const reconcileLoading = ref(false)
+const reconcileTotal = ref(null)
 const pageSize = 10
 
 const refundPaged = computed(() =>
@@ -242,13 +270,39 @@ function showNote(row) {
   ElMessage.info(row.note || row.handledAt || '暂无备注')
 }
 
-function markBalanced(row) {
-  row.status = 'BALANCED'
-  row.diff = 0
-  row.received = row.receivable
-  saveReconciliations(reconciliations.value)
-  ElMessage.success('已标记核销，差异归零')
+async function loadReconciliation() {
+  reconcileLoading.value = true
+  try {
+    const [start, end] = reconcileRange.value || []
+    const result = await getReconciliation({ start, end, groupBy: reconcileGroup.value })
+    reconcileTotal.value = result?.total || null
+    reconciliations.value = (result?.items || []).map(item => {
+      const diff = Number(item.difference || 0)
+      return {
+        date: item.keyName,
+        channel: item.key,
+        usageCount: item.usageCount || 0,
+        receivable: Number(item.chargeCredits || 0),
+        received: Number(item.walletConsume || 0),
+        diff,
+        status: Math.abs(diff) < 0.000001 ? 'BALANCED' : 'DIFF'
+      }
+    })
+  } catch (error) {
+    reconciliations.value = loadReconciliations()
+    reconcileTotal.value = null
+  } finally {
+    reconcileLoading.value = false
+  }
 }
+
+watch(tab, value => {
+  if (value === 'reconcile') loadReconciliation()
+})
+
+onMounted(() => {
+  if (tab.value === 'reconcile') loadReconciliation()
+})
 
 function exportCsv() {
   if (tab.value === 'refund') {
@@ -270,10 +324,11 @@ function exportCsv() {
   }
   downloadCsv(
     `对账单-${dayjs().format('YYYYMMDD')}.csv`,
-    ['账单日期', '渠道', '应收', '实收', '差异', '状态'],
+    ['对账日期', '统计维度', '调用数', '应收积分', '已扣积分', '差异', '状态'],
     reconciliations.value.map(item => [
       item.date,
       item.channel,
+      item.usageCount ?? '',
       item.receivable,
       item.received,
       item.diff,
@@ -287,6 +342,19 @@ function exportCsv() {
 <style scoped>
 .tab-panel {
   padding: 6px 20px 0;
+}
+
+.reconcile-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--app-muted);
+  font-size: 12px;
+}
+
+.reconcile-group {
+  width: 110px;
 }
 
 .order-no {
