@@ -250,6 +250,7 @@ const BACKEND_PATH_PATTERNS = [
   /^\/orders(\/|$)/,
   /^\/usages(\/|$)/,
   /^\/devices(\/|$)/,
+  /^\/device-pair(\/|$)/,
   /^\/admin\/usages(\/|$)/,
   /^\/admin\/reports(\/|$)/,
   /^\/admin\/subscription-plans(\/|$)/,
@@ -570,6 +571,15 @@ async function handleMockRequest(config) {
         writeTasks(tasks)
         return ok(true, config)
       }
+    }
+
+    const pairTokenMatch = path.match(/^\/device-pair\/([^/]+)\/token$/)
+    if (pairTokenMatch && method === 'POST') {
+      return ok({ token: `mock-device-token-${pairTokenMatch[1]}-${Date.now()}`, expiresIn: 600 }, config)
+    }
+    const pairDispatchMatch = path.match(/^\/device-pair\/([^/]+)\/dispatch$/)
+    if (pairDispatchMatch && method === 'POST') {
+      return ok(true, config)
     }
 
     // 未实现的演示接口：读操作返回空数据交给页面处理空态；写操作必须明确失败，

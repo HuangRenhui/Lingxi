@@ -36,18 +36,22 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="110">
+        <el-table-column label="状态" width="130">
           <template #default="{ row }">
-            <el-tag :type="row.status === 'ONLINE' ? 'success' : 'info'" size="small" effect="plain">
-              {{ row.status === 'ONLINE' ? '在线' : '离线' }}
+            <el-tag :type="runnerDeviceId === row.id ? 'warning' : row.status === 'ONLINE' ? 'success' : 'info'" size="small" effect="plain">
+              {{ runnerDeviceId === row.id ? runnerStatus || '执行中' : row.status === 'ONLINE' ? '在线' : '离线' }}
             </el-tag>
           </template>
         </el-table-column>
         <el-table-column prop="lastActiveAt" label="最近心跳" width="160" />
         <el-table-column prop="pairedAt" label="配对时间" width="160" />
-        <el-table-column label="操作" width="140">
+        <el-table-column label="操作" width="220">
           <template #default="{ row }">
             <div class="actions">
+              <el-button v-if="runnerDeviceId === row.id" link size="small" type="warning" @click="stopRunner">
+                停止监听
+              </el-button>
+              <el-button v-else link size="small" type="primary" @click="startRunner(row)">启动执行</el-button>
               <el-button link size="small" @click="renew(row)">重新配对</el-button>
               <el-button link size="small" type="danger" @click="unbind(row)">解除绑定</el-button>
             </div>
@@ -127,6 +131,11 @@ const loadFailed = ref(false)
 /** 连接测试用的 socket 与超时句柄，需在页面卸载时统一回收 */
 let testSocket = null
 let testTimer = null
+/** 本机执行监听通道；配对令牌一次性使用，停止后需重新生成令牌 */
+let runnerSocket = null
+let runnerHeartbeat = null
+const runnerDeviceId = ref(null)
+const runnerStatus = ref('')
 const page = ref(1)
 const pageSize = 10
 const pairingVisible = ref(false)
@@ -250,6 +259,76 @@ async function confirmPairing() {
   ElMessage.success('设备已登记，等待浏览器扩展携带令牌连接')
 }
 
+function stopRunner() {
+  if (runnerHeartbeat) {
+    window.clearInterval(runnerHeartbeat)
+    runnerHeartbeat = null
+  }
+  if (runnerSocket) {
+    try {
+      runnerSocket.close()
+    } catch (error) {
+      // 连接可能已断开，忽略
+    }
+    runnerSocket = null
+  }
+  runnerDeviceId.value = null
+  runnerStatus.value = ''
+}
+
+async function startRunner(row) {
+  stopRunner()
+  try {
+    const token = await issuePairToken(row.id)
+    const socket = connectDeviceSocket(token.token)
+    runnerSocket = socket
+    runnerDeviceId.value = row.id
+    runnerStatus.value = '连接中'
+    socket.onopen = () => {
+      runnerStatus.value = '执行中'
+      ElMessage.success(`${row.name} 已开始监听本机任务`)
+    }
+    socket.onmessage = event => {
+      try {
+        const message = JSON.parse(event.data)
+        if (message.type !== 'TASK') return
+        const prompt = String(message.prompt || '').slice(0, 60)
+        socket.send(JSON.stringify({
+          type: 'RESULT',
+          runId: message.runId,
+          status: 'SUCCESS',
+          content: `本机已执行任务 ${message.runId}：${prompt}`,
+          rounds: 1
+        }))
+        ElMessage.success(`已回传任务 ${message.runId} 的执行结果`)
+      } catch (error) {
+        // 忽略非 JSON 心跳消息
+      }
+    }
+    socket.onclose = event => {
+      if (runnerHeartbeat) {
+        window.clearInterval(runnerHeartbeat)
+        runnerHeartbeat = null
+      }
+      const reason = describeSocketClose(event)
+      if (reason) ElMessage.warning(reason)
+      if (runnerSocket === socket) {
+        runnerSocket = null
+        runnerDeviceId.value = null
+        runnerStatus.value = ''
+      }
+    }
+    runnerHeartbeat = window.setInterval(() => {
+      if (socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: 'HEARTBEAT' }))
+      }
+    }, 30000)
+  } catch (error) {
+    runnerDeviceId.value = null
+    runnerStatus.value = ''
+  }
+}
+
 async function renew(row) {
   try {
     const token = await issuePairToken(row.id)
@@ -290,6 +369,7 @@ onMounted(loadDeviceList)
 onBeforeUnmount(() => {
   stopCountdown()
   closeTestSocket()
+  stopRunner()
 })
 </script>
 

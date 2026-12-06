@@ -183,6 +183,13 @@
           <div class="field-hint">云端由平台按时触发，关掉电脑也会照常运行；本机执行需先在浏览器设备中完成配对。</div>
         </el-form-item>
 
+        <el-form-item v-if="needDevice" label="执行设备">
+          <el-select v-model="form.deviceId" style="width: 100%" placeholder="选择已配对的本机设备">
+            <el-option v-for="item in deviceChoices" :key="item.id" :label="item.name" :value="item.id" />
+          </el-select>
+          <div class="field-hint">本机任务会下发到所选设备的 WebSocket 通道，等待设备回传结果。</div>
+        </el-form-item>
+
         <el-form-item label="执行频率">
           <el-radio-group v-model="form.scheduleType" class="freq-group">
             <el-radio v-for="item in frequencyOptions" :key="item.value" :value="item.value">
@@ -313,6 +320,7 @@ import {
   updateTaskStatus
 } from '@/api/task'
 import { listConnectors } from '@/api/connector'
+import { listDevices } from '@/api/device'
 import { listSkills } from '@/api/skill'
 import { getToken, isTokenValid } from '@/utils/auth'
 import { fetchAllPages } from '@/utils/pagination'
@@ -342,6 +350,7 @@ const runSteps = ref([])
 const loadingSteps = ref(false)
 const skillChoices = ref([])
 const mcpChoices = ref([])
+const deviceChoices = ref([])
 const page = ref(1)
 const pageSize = 10
 
@@ -425,6 +434,16 @@ async function loadToolChoices() {
   }
 }
 
+async function loadDeviceChoices() {
+  if (!backendMode.value) return
+  try {
+    const result = await listDevices({ page: 1, size: 100 })
+    deviceChoices.value = (result?.list || []).map(item => ({ id: item.id, name: item.name }))
+  } catch (error) {
+    deviceChoices.value = []
+  }
+}
+
 async function loadFormToolAuth(taskId) {
   if (!backendMode.value || !taskId) {
     form.skills = []
@@ -470,6 +489,7 @@ const templateSection = ref()
 const form = reactive(defaultForm())
 
 const needTime = computed(() => ['DAILY', 'WEEKLY'].includes(form.scheduleType))
+const needDevice = computed(() => form.runLocation === 'LOCAL')
 
 const formSummary = computed(() => {
   const time = form.executeTime || '09:00'
@@ -486,6 +506,7 @@ function defaultForm() {
     promptTemplate: '',
     model: 'gpt-5.6-sol',
     runLocation: 'CLOUD',
+    deviceId: null,
     timezone: 'Asia/Shanghai',
     scheduleType: 'DAILY',
     cronExpr: '0 9 * * * ?',
@@ -560,6 +581,7 @@ function openCreate() {
   editingId.value = null
   resetForm()
   loadToolChoices()
+  loadDeviceChoices()
   dialogVisible.value = true
 }
 
@@ -586,6 +608,7 @@ function useTemplate(item) {
     weekDays: item.weekDays || '1'
   })
   loadToolChoices()
+  loadDeviceChoices()
   dialogVisible.value = true
 }
 
@@ -596,6 +619,7 @@ async function openEdit(row) {
     promptTemplate: row.promptTemplate,
     model: row.model,
     runLocation: row.runLocation,
+    deviceId: row.deviceId ?? null,
     timezone: row.timezone,
     scheduleType: row.scheduleType,
     cronExpr: row.cronExpr || '0 9 * * * ?',
@@ -605,7 +629,7 @@ async function openEdit(row) {
     jitterSeconds: row.jitterSeconds ?? 0,
     maxRounds: row.maxRounds ?? 50
   })
-  await Promise.all([loadToolChoices(), loadFormToolAuth(row.id)])
+  await Promise.all([loadToolChoices(), loadDeviceChoices(), loadFormToolAuth(row.id)])
   dialogVisible.value = true
 }
 
@@ -619,6 +643,7 @@ async function submit() {
       promptTemplate: form.promptTemplate,
       model: form.model,
       runLocation: form.runLocation,
+      deviceId: form.runLocation === 'LOCAL' ? form.deviceId : null,
       timezone: form.timezone,
       scheduleType: form.scheduleType,
       cronExpr: form.scheduleType === 'CRON' ? form.cronExpr : null,
@@ -773,6 +798,7 @@ onMounted(() => {
   loadRuns()
   loadTasks()
   loadToolChoices()
+  loadDeviceChoices()
 })
 
 onBeforeUnmount(() => {
