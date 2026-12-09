@@ -183,11 +183,11 @@ public class AdminRefundServiceImpl implements AdminRefundService {
     }
 
     /**
-     * 状态归一化：非法枚举一律返回参数错误。
+     * 状态归一化：空值不过滤，非法枚举返回参数错误。
      */
     private String normalizeStatus(String value) {
         if (!StringUtils.hasText(value)) {
-            throw new BusinessException(ResultCode.PARAM_ERROR);
+            return null;
         }
         String normalized = value.trim().toUpperCase(Locale.ROOT);
         if (!STATUSES.contains(normalized)) {
