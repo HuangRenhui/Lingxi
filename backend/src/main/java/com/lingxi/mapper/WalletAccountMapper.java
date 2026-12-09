@@ -8,6 +8,7 @@ import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 import java.math.BigDecimal;
+import java.util.Map;
 
 /**
  * 钱包账户 Mapper。
@@ -48,4 +49,10 @@ public interface WalletAccountMapper extends BaseMapper<WalletAccount> {
      */
     @Select("SELECT * FROM wallet_account WHERE user_id = #{userId} AND deleted = 0 LIMIT 1 FOR UPDATE")
     WalletAccount selectForUpdate(@Param("userId") Long userId);
+
+    /** 管理端积分概览：余额合计与有余额的用户数。 */
+    @Select("SELECT COALESCE(SUM(balance), 0) AS totalCredits, "
+            + "COALESCE(SUM(CASE WHEN balance > 0 THEN 1 ELSE 0 END), 0) AS participants "
+            + "FROM wallet_account WHERE deleted = 0")
+    Map<String, Object> selectCreditOverview();
 }
