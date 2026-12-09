@@ -31,7 +31,7 @@
     <section v-if="tab === 'accounts'" class="panel table-panel">
       <div class="table-head">
         <h3>积分账户</h3>
-        <span>共 {{ filteredAccounts.length }} 个账户</span>
+        <span>共 {{ backendMode ? accountTotal : filteredAccounts.length }} 个账户</span>
       </div>
       <el-table :data="pagedAccounts">
         <el-table-column label="用户" min-width="190">
@@ -73,7 +73,7 @@
           v-model:current-page="page"
           layout="prev, pager, next"
           :page-size="pageSize"
-          :total="filteredAccounts.length"
+          :total="backendMode ? accountTotal : filteredAccounts.length"
           background
         />
       </div>
@@ -82,7 +82,7 @@
     <section v-else class="panel table-panel">
       <div class="table-head">
         <h3>积分流水</h3>
-        <span>共 {{ filteredRecords.length }} 条记录</span>
+        <span>共 {{ backendMode ? recordTotal : filteredRecords.length }} 条记录</span>
       </div>
       <el-table :data="pagedRecords">
         <el-table-column prop="time" label="时间" width="160" />
@@ -125,7 +125,7 @@
           v-model:current-page="page"
           layout="prev, pager, next"
           :page-size="pageSize"
-          :total="filteredRecords.length"
+          :total="backendMode ? recordTotal : filteredRecords.length"
           background
         />
       </div>
@@ -182,19 +182,27 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import dayjs from 'dayjs'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import TabStrip from '@/components/TabStrip.vue'
+import { adjustAdminCredits, fetchAdminCredits } from '@/api/adminCredit'
 import { loadCreditTransactions, saveCreditTransactions } from '@/mock/admin'
 import { adjustCredits, listAdminUsers } from '@/mock/platform'
 import { downloadCsv } from '@/utils/csv'
 import { matchKeyword } from '@/utils/text'
 
-const users = ref(listAdminUsers())
-const records = ref(loadCreditTransactions())
+const users = ref([])
+const records = ref([])
+const backendMode = ref(false)
+const backendStats = ref(null)
+const accountTotal = ref(0)
+const recordTotal = ref(0)
+const loading = ref(false)
+let requestSeq = 0
+let debounceTimer = null
 const tab = ref('accounts')
 const keyword = ref('')
 const type = ref('all')
@@ -234,6 +242,14 @@ const adjustForm = reactive({
 })
 
 const stats = computed(() => {
+  if (backendMode.value && backendStats.value) {
+    return {
+      totalCredits: Number(backendStats.value.totalCredits || 0),
+      monthGained: Number(backendStats.value.monthGained || 0),
+      monthConsumed: Number(backendStats.value.monthConsumed || 0),
+      participants: Number(backendStats.value.participants || 0)
+    }
+  }
   const monthRecords = records.value.filter(item => item.time.startsWith(monthKey))
   return {
     totalCredits: users.value.reduce((sum, user) => sum + Number(user.credits || 0), 0),
@@ -248,6 +264,7 @@ const stats = computed(() => {
 })
 
 const filteredAccounts = computed(() => {
+  if (backendMode.value) return users.value
   const text = keyword.value.trim().toLowerCase()
   return users.value
     .filter(user => user.role !== 'ADMIN')
@@ -267,6 +284,7 @@ const filteredAccounts = computed(() => {
 })
 
 const filteredRecords = computed(() => {
+  if (backendMode.value) return records.value
   const text = keyword.value.trim().toLowerCase()
   return records.value.filter(item => {
     const hit = matchKeyword(text, item.user, item.username, item.remark)
@@ -276,11 +294,15 @@ const filteredRecords = computed(() => {
 })
 
 const pagedAccounts = computed(() =>
-  filteredAccounts.value.slice((page.value - 1) * pageSize, page.value * pageSize)
+  backendMode.value
+    ? users.value
+    : filteredAccounts.value.slice((page.value - 1) * pageSize, page.value * pageSize)
 )
 
 const pagedRecords = computed(() =>
-  filteredRecords.value.slice((page.value - 1) * pageSize, page.value * pageSize)
+  backendMode.value
+    ? records.value
+    : filteredRecords.value.slice((page.value - 1) * pageSize, page.value * pageSize)
 )
 
 const previewBalance = computed(() => {
@@ -290,9 +312,101 @@ const previewBalance = computed(() => {
   return adjustForm.direction === 'add' ? base + amount : base - amount
 })
 
+function normalizeAccount(row) {
+  return {
+    userId: row.userId,
+    username: row.username || '',
+    nickname: row.nickname || '用户 -',
+    plan: row.plan || '免费版',
+    credits: Number(row.balance || 0),
+    gained: Number(row.gained || 0),
+    consumed: Number(row.consumed || 0),
+    lastChange: row.lastChange || '—'
+  }
+}
+
+function normalizeTransaction(row) {
+  return {
+    id: row.id,
+    time: row.time || '—',
+    user: row.user || row.nickname || '用户 -',
+    username: row.username || '',
+    type: row.type,
+    amount: Number(row.amount || 0),
+    balance: Number(row.balance || 0),
+    remark: row.note || '',
+    operator: row.operator || '系统'
+  }
+}
+
+function queryParams(targetPage = page.value) {
+  const params = { page: targetPage, size: pageSize }
+  const text = keyword.value.trim()
+  if (text) params.keyword = text
+  if (tab.value === 'records' && type.value !== 'all') params.type = type.value
+  return params
+}
+
+async function loadData() {
+  if (debounceTimer) {
+    clearTimeout(debounceTimer)
+    debounceTimer = null
+  }
+  const seq = ++requestSeq
+  loading.value = true
+  try {
+    const result = await fetchAdminCredits(queryParams())
+    if (seq !== requestSeq) return
+    // Mock 适配器对被拦截的未知路径返回空 data，视为后端不可用
+    if (!result || !Array.isArray(result.accounts?.list) || !Array.isArray(result.transactions?.list)) {
+      throw new Error('积分接口不可用')
+    }
+    backendMode.value = true
+    users.value = result.accounts.list.map(normalizeAccount)
+    records.value = result.transactions.list.map(normalizeTransaction)
+    accountTotal.value = Number(result.accounts.total || 0)
+    recordTotal.value = Number(result.transactions.total || 0)
+    backendStats.value = result.stats || null
+  } catch (error) {
+    if (seq !== requestSeq) return
+    const status = error?.response?.status
+    // 鉴权失败交给请求拦截器统一处理，不能用演示数据掩盖
+    if (status === 401 || status === 403) return
+    if (!status) {
+      // 后端不可达时才回退本地演示数据
+      backendMode.value = false
+      backendStats.value = null
+      users.value = listAdminUsers()
+      records.value = loadCreditTransactions()
+      accountTotal.value = users.value.length
+      recordTotal.value = records.value.length
+      return
+    }
+    backendMode.value = true
+    users.value = []
+    records.value = []
+    accountTotal.value = 0
+    recordTotal.value = 0
+    backendStats.value = null
+    ElMessage.error(`积分加载失败：${error?.message || '请稍后重试'}`)
+  } finally {
+    if (seq === requestSeq) loading.value = false
+  }
+}
+
+function scheduleLoad(delay = 250) {
+  if (debounceTimer) clearTimeout(debounceTimer)
+  debounceTimer = setTimeout(loadData, delay)
+}
+
+onMounted(loadData)
+
 watch([keyword, type, tab], () => {
   page.value = 1
+  scheduleLoad()
 })
+
+watch(page, () => scheduleLoad(0))
 
 function resetFilters() {
   keyword.value = ''
@@ -307,53 +421,91 @@ function openAdjust(row) {
   adjustVisible.value = true
 }
 
-function submitAdjust() {
+async function submitAdjust() {
   if (!activeUser.value) return
   const amount = Number(adjustForm.amount)
   if (!amount || amount <= 0) {
     ElMessage.warning('请输入大于 0 的积分数量')
     return
   }
-  const target = users.value.find(user => user.username === activeUser.value.username)
-  if (!target) {
-    ElMessage.error('用户不存在，请刷新后重试')
-    return
-  }
   const delta = adjustForm.direction === 'add' ? amount : -amount
-  const nextBalance = Number((Number(target.credits) + delta).toFixed(2))
+  const nextBalance = Number((Number(activeUser.value.credits) + delta).toFixed(2))
   if (nextBalance < 0) {
     ElMessage.warning('扣减后余额不能为负数')
     return
   }
+  const remark = adjustForm.remark.trim() || '管理员调整积分'
 
-  // 同步写入用户端钱包（当前账号）或其他用户的积分余额
-  const applied = adjustCredits(target.username, delta, adjustForm.remark.trim() || '管理员调整积分')
-  const finalBalance = applied === null ? nextBalance : applied
-  target.credits = finalBalance
+  if (!backendMode.value) {
+    const target = users.value.find(user => user.username === activeUser.value.username)
+    if (!target) {
+      ElMessage.error('用户不存在，请刷新后重试')
+      return
+    }
+    const applied = adjustCredits(target.username, delta, remark)
+    const finalBalance = applied === null ? nextBalance : applied
+    target.credits = finalBalance
+    records.value.unshift({
+      id: `ctx-${Date.now()}`,
+      time: dayjs().format('YYYY-MM-DD HH:mm'),
+      user: target.nickname,
+      username: target.username,
+      type: 'ADJUST',
+      amount: delta,
+      balance: finalBalance,
+      remark,
+      operator: '演示管理员'
+    })
+    saveCreditTransactions(records.value)
+    activeUser.value = { ...activeUser.value, credits: finalBalance }
+    adjustVisible.value = false
+    ElMessage.success(`${target.nickname} 积分已${delta > 0 ? '增加' : '扣减'} ${amount.toFixed(2)}，当前余额 ${Number(finalBalance).toFixed(2)}`)
+    return
+  }
 
-  records.value.unshift({
-    id: `ctx-${Date.now()}`,
-    time: dayjs().format('YYYY-MM-DD HH:mm'),
-    user: target.nickname,
-    username: target.username,
-    type: 'ADJUST',
-    amount: delta,
-    balance: finalBalance,
-    remark: adjustForm.remark.trim() || (delta > 0 ? '管理员手动增加积分' : '管理员手动扣减积分'),
-    operator: '演示管理员'
-  })
-  saveCreditTransactions(records.value)
-
-  activeUser.value = { ...activeUser.value, credits: finalBalance }
-  adjustVisible.value = false
-  ElMessage.success(`${target.nickname} 积分已${delta > 0 ? '增加' : '扣减'} ${amount.toFixed(2)}，当前余额 ${Number(finalBalance).toFixed(2)}`)
+  const requestId = globalThis.crypto?.randomUUID?.() || `adj-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  try {
+    await adjustAdminCredits({
+      userId: activeUser.value.userId,
+      direction: adjustForm.direction === 'add' ? 'ADD' : 'DEDUCT',
+      amount,
+      remark,
+      requestId
+    })
+    adjustVisible.value = false
+    ElMessage.success(`${activeUser.value.nickname} 积分已${delta > 0 ? '增加' : '扣减'} ${amount.toFixed(2)}`)
+    await loadData()
+  } catch (error) {
+    const status = error?.response?.status
+    if (status === 401 || status === 403) return
+    ElMessage.error(error?.response?.data?.message || error?.message || '积分调整失败')
+  }
 }
 
-function exportCsv() {
+async function exportCsv() {
+  let rows = filteredRecords.value
+  if (backendMode.value) {
+    try {
+      const params = queryParams()
+      params.page = 1
+      params.size = 100
+      delete params.type
+      if (type.value !== 'all') params.type = type.value
+      const result = await fetchAdminCredits(params)
+      if (Array.isArray(result?.transactions?.list)) {
+        rows = result.transactions.list.map(normalizeTransaction)
+      }
+    } catch (error) {
+      const status = error?.response?.status
+      if (status === 401 || status === 403) return
+      ElMessage.error('积分流水导出失败，请稍后重试')
+      return
+    }
+  }
   downloadCsv(
     `积分流水-${dayjs().format('YYYYMMDD')}.csv`,
     ['时间', '用户', '用户名', '类型', '变动', '变动后余额', '备注', '操作人'],
-    filteredRecords.value.map(item => [
+    rows.map(item => [
       item.time,
       item.user,
       item.username,
@@ -364,7 +516,7 @@ function exportCsv() {
       item.operator
     ])
   )
-  ElMessage.success(`已导出 ${filteredRecords.value.length} 条积分流水`)
+  ElMessage.success(`已导出 ${rows.length} 条积分流水`)
 }
 </script>
 
