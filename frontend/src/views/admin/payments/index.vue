@@ -36,9 +36,9 @@
     <section class="panel table-panel">
       <div class="table-head">
         <h3>支付渠道</h3>
-        <span>共 {{ filtered.length }} 个渠道 · {{ stats.enabled }} 个已启用</span>
+        <span>共 {{ backendMode ? total : filtered.length }} 个渠道 · {{ stats.enabled }} 个已启用</span>
       </div>
-      <el-table :data="paged">
+      <el-table v-loading="loading" :data="paged">
         <el-table-column label="渠道" min-width="190">
           <template #default="{ row }">
             <div class="user-cell">
@@ -93,7 +93,7 @@
           <div class="table-empty">没有匹配的支付渠道</div>
         </template>
       </el-table>
-      <TablePager v-model:page="page" :total="filtered.length" />
+      <TablePager v-model:page="page" :total="backendMode ? total : filtered.length" />
     </section>
 
     <el-drawer v-model="drawerVisible" title="渠道配置" size="460px" append-to-body>
@@ -180,16 +180,21 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import dayjs from 'dayjs'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import TablePager from '@/components/TablePager.vue'
+import { createAdminPayment, fetchAdminPayments, testAdminPayment, updateAdminPayment } from '@/api/adminPayment'
 import { loadAdminPayments, saveAdminPayments } from '@/mock/admin'
 import { matchKeyword } from '@/utils/text'
 
 const payments = ref(loadAdminPayments())
+const backendMode = ref(false)
+const backendStats = ref(null)
+const total = ref(0)
+const loading = ref(false)
 const keyword = ref('')
 const status = ref('all')
 const mode = ref('all')
@@ -198,6 +203,8 @@ const activePayment = ref(null)
 const createVisible = ref(false)
 const page = ref(1)
 const pageSize = 10
+let requestSeq = 0
+let debounceTimer = null
 
 const form = reactive({
   merchantId: '',
@@ -217,6 +224,7 @@ const createForm = reactive({
 })
 
 const filtered = computed(() => {
+  if (backendMode.value) return payments.value
   const text = keyword.value.trim().toLowerCase()
   return payments.value.filter(item => {
     const hit = matchKeyword(text, item.name, item.code, item.merchantId)
@@ -228,14 +236,21 @@ const filtered = computed(() => {
 })
 
 const paged = computed(() =>
-  filtered.value.slice((page.value - 1) * pageSize, page.value * pageSize)
+  backendMode.value
+    ? payments.value
+    : filtered.value.slice((page.value - 1) * pageSize, page.value * pageSize)
 )
 
-watch([keyword, status, mode], () => {
-  page.value = 1
-})
-
 const stats = computed(() => {
+  if (backendMode.value && backendStats.value) {
+    return {
+      todayAmount: Number(backendStats.value.todayAmount || 0),
+      todayOrders: Number(backendStats.value.todayOrders || 0),
+      totalAmount: Number(backendStats.value.totalAmount || 0),
+      successRate: Number(backendStats.value.successRate || 0),
+      enabled: Number(backendStats.value.enabled || 0)
+    }
+  }
   const enabled = payments.value.filter(item => item.enabled)
   const successRate = enabled.length
     ? enabled.reduce((sum, item) => sum + Number(item.successRate), 0) / enabled.length
@@ -256,16 +271,149 @@ function formatMoney(value) {
   })
 }
 
+function normalizePayment(row) {
+  return {
+    id: row.id,
+    name: row.name || '',
+    code: row.code || '',
+    letter: row.letter || (row.name || '').slice(0, 1),
+    color: row.color || '#3b82f6',
+    enabled: Boolean(row.enabled),
+    mode: row.mode || 'PROD',
+    merchantId: row.merchantId || '—',
+    feeRate: Number(row.feeRate || 0),
+    settleCycle: row.settleCycle || 'T+1',
+    callbackUrl: row.callbackUrl || '',
+    todayAmount: Number(row.todayAmount || 0),
+    todayOrders: Number(row.todayOrders || 0),
+    successRate: Number(row.successRate || 0),
+    totalAmount: Number(row.totalAmount || 0),
+    updatedAt: row.updatedAt || '—'
+  }
+}
+
+function buildPayload(row) {
+  return {
+    name: row.name,
+    code: row.code,
+    merchantId: row.merchantId || '—',
+    feeRate: Number(row.feeRate || 0),
+    settleCycle: row.settleCycle || 'T+1',
+    callbackUrl: row.callbackUrl || '',
+    mode: row.mode || 'PROD',
+    enabled: Boolean(row.enabled)
+  }
+}
+
+function isAuthError(error) {
+  const statusCode = error?.response?.status
+  return statusCode === 401 || statusCode === 403
+}
+
+function queryParams(targetPage = page.value) {
+  const params = { page: targetPage, size: pageSize }
+  const text = keyword.value.trim()
+  if (text) params.keyword = text
+  if (status.value !== 'all') params.status = status.value
+  if (mode.value !== 'all') params.mode = mode.value
+  return params
+}
+
+async function loadData() {
+  if (debounceTimer) {
+    clearTimeout(debounceTimer)
+    debounceTimer = null
+  }
+  const seq = ++requestSeq
+  loading.value = true
+  try {
+    const result = await fetchAdminPayments(queryParams())
+    if (seq !== requestSeq) return
+    // Mock 适配器对被拦截的未知路径返回空 data，视为后端不可用
+    if (!result || !Array.isArray(result.channels?.list)) {
+      throw new Error('支付渠道接口不可用')
+    }
+    backendMode.value = true
+    payments.value = result.channels.list.map(normalizePayment)
+    total.value = Number(result.channels.total || 0)
+    backendStats.value = result.stats || null
+  } catch (error) {
+    if (seq !== requestSeq || isAuthError(error)) return
+    if (!error?.response?.status) {
+      backendMode.value = false
+      backendStats.value = null
+      const local = loadAdminPayments().map(normalizePayment)
+      payments.value = local
+      total.value = local.length
+      return
+    }
+    backendMode.value = true
+    payments.value = []
+    total.value = 0
+    backendStats.value = null
+    ElMessage.error(`支付渠道加载失败：${error?.message || '请稍后重试'}`)
+  } finally {
+    if (seq === requestSeq) loading.value = false
+  }
+}
+
+function scheduleLoad(delay = 250) {
+  if (debounceTimer) clearTimeout(debounceTimer)
+  debounceTimer = setTimeout(loadData, delay)
+}
+
+onMounted(loadData)
+
+watch([keyword, status, mode], () => {
+  page.value = 1
+  scheduleLoad()
+})
+
+watch(page, () => scheduleLoad(0))
+
 function resetFilters() {
   keyword.value = ''
   status.value = 'all'
   mode.value = 'all'
 }
 
-function onToggle(row) {
-  row.updatedAt = dayjs().format('YYYY-MM-DD HH:mm')
+function useLocalData() {
+  backendMode.value = false
+  backendStats.value = null
   saveAdminPayments(payments.value)
-  ElMessage.success(`${row.name} 已${row.enabled ? '启用' : '停用'}`)
+  total.value = payments.value.length
+  ElMessage.warning('后端不可用，已保存到本地演示数据')
+}
+
+async function persistRow(row, patch, successText) {
+  const merged = { ...row, ...patch }
+  if (!backendMode.value) {
+    Object.assign(row, patch, { updatedAt: dayjs().format('YYYY-MM-DD HH:mm') })
+    saveAdminPayments(payments.value)
+    ElMessage.success(successText)
+    return true
+  }
+  try {
+    const saved = await updateAdminPayment(row.id, buildPayload(merged))
+    Object.assign(row, normalizePayment(saved))
+    ElMessage.success(successText)
+    return true
+  } catch (error) {
+    if (isAuthError(error)) return false
+    if (!error?.response?.status) {
+      Object.assign(row, patch, { updatedAt: dayjs().format('YYYY-MM-DD HH:mm') })
+      useLocalData()
+      return true
+    }
+    ElMessage.error(`保存失败：${error?.message || '请稍后重试'}`)
+    return false
+  }
+}
+
+async function onToggle(row) {
+  const desired = row.enabled
+  const ok = await persistRow(row, { enabled: desired }, `${row.name} 已${desired ? '启用' : '停用'}`)
+  if (!ok) row.enabled = !desired
 }
 
 function openConfig(row) {
@@ -281,26 +429,49 @@ function openConfig(row) {
   drawerVisible.value = true
 }
 
-function saveConfig() {
+async function saveConfig() {
   if (!activePayment.value) return
   if (!form.merchantId.trim()) {
     ElMessage.warning('请填写商户号')
     return
   }
-  Object.assign(activePayment.value, form, {
-    updatedAt: dayjs().format('YYYY-MM-DD HH:mm')
-  })
-  saveAdminPayments(payments.value)
-  drawerVisible.value = false
-  ElMessage.success(`${activePayment.value.name} 配置已保存`)
+  const ok = await persistRow(
+    activePayment.value,
+    { ...form, merchantId: form.merchantId.trim() },
+    `${activePayment.value.name} 配置已保存`
+  )
+  if (ok) drawerVisible.value = false
 }
 
-function testChannel(row) {
+async function testChannel(row) {
   if (!row.enabled) {
-    ElMessage.warning(`${row.name} 已停用，请先启用后再测试`)
+    ElMessage.warning(`${row.name} 已停用，请先启用后再校验`)
     return
   }
-  ElMessage.success(`${row.name} 支付链路正常，平均响应 ${120 + Math.floor(Math.random() * 180)}ms`)
+  if (backendMode.value) {
+    try {
+      const result = await testAdminPayment(row.id)
+      if (result?.ok) {
+        ElMessage.success(`${row.name}：${result.message || '配置校验通过'}`)
+      } else {
+        ElMessage.warning(`${row.name}：${result?.message || '配置校验未通过'}`)
+      }
+    } catch (error) {
+      if (isAuthError(error)) return
+      if (!error?.response?.status) {
+        ElMessage.warning('后端不可用，暂无法校验渠道配置')
+      } else {
+        ElMessage.error(`校验失败：${error?.message || '请稍后重试'}`)
+      }
+    }
+    return
+  }
+  const callback = String(row.callbackUrl || '')
+  if (!row.merchantId || row.merchantId === '—' || !/^https?:\/\//.test(callback)) {
+    ElMessage.warning(`${row.name} 配置不完整，请先补充商户号与回调地址`)
+    return
+  }
+  ElMessage.success(`${row.name} 配置校验通过，支付渠道联调待接入`)
 }
 
 function openCreate() {
@@ -314,7 +485,7 @@ function openCreate() {
   createVisible.value = true
 }
 
-function submitCreate() {
+async function submitCreate() {
   const name = createForm.name.trim()
   const code = createForm.code.trim().toUpperCase()
   if (!name || !code) {
@@ -325,25 +496,59 @@ function submitCreate() {
     ElMessage.warning('渠道标识已存在，请更换')
     return
   }
-  payments.value.unshift({
-    id: `pay-${Date.now()}`,
+  const payload = {
     name,
     code,
-    letter: name.slice(0, 1),
-    color: '#3b82f6',
-    enabled: false,
-    mode: createForm.mode,
     merchantId: createForm.merchantId.trim() || '—',
-    feeRate: createForm.feeRate,
+    feeRate: Number(createForm.feeRate || 0),
     settleCycle: 'T+1',
     callbackUrl: '',
+    mode: createForm.mode,
+    enabled: false
+  }
+  if (backendMode.value) {
+    try {
+      const saved = await createAdminPayment(payload)
+      payments.value.unshift(normalizePayment(saved))
+      total.value += 1
+      createVisible.value = false
+      ElMessage.success(`${name} 已接入，请补充配置后启用`)
+    } catch (error) {
+      if (isAuthError(error)) return
+      if (!error?.response?.status) {
+        payments.value.unshift(normalizePayment({
+          ...payload,
+          id: `pay-${Date.now()}`,
+          letter: name.slice(0, 1),
+          color: '#3b82f6',
+          todayAmount: 0,
+          todayOrders: 0,
+          successRate: 100,
+          totalAmount: 0,
+          updatedAt: dayjs().format('YYYY-MM-DD HH:mm')
+        }))
+        useLocalData()
+        createVisible.value = false
+        ElMessage.success(`${name} 已接入，请补充配置后启用`)
+      } else {
+        ElMessage.error(`接入失败：${error?.message || '请稍后重试'}`)
+      }
+    }
+    return
+  }
+  payments.value.unshift(normalizePayment({
+    ...payload,
+    id: `pay-${Date.now()}`,
+    letter: name.slice(0, 1),
+    color: '#3b82f6',
     todayAmount: 0,
     todayOrders: 0,
     successRate: 100,
     totalAmount: 0,
     updatedAt: dayjs().format('YYYY-MM-DD HH:mm')
-  })
+  }))
   saveAdminPayments(payments.value)
+  total.value = payments.value.length
   createVisible.value = false
   ElMessage.success(`${name} 已接入，请补充配置后启用`)
 }
