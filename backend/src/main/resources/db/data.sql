@@ -129,3 +129,22 @@ VALUES (1, 1, 'SEED-USAGE-0001', 'CHAT', 'chat/completions', 'gpt-4o', 200,
        (10, 2, 'SEED-USAGE-0010', 'MUSIC', 'music/generations', 'udio-v3', 200,
         18000, 0, 0, 0, 1, 0.300000, 0.450000, 48.680000, 2, NULL,
         DATE_SUB(NOW(), INTERVAL 6 DAY), 0);
+
+INSERT IGNORE INTO provider_channel (id, code, name, letter, color, enabled, mode,
+                                     merchant_id, fee_rate, settle_cycle, callback_url, deleted)
+VALUES (1, 'ALIPAY', '支付宝', '支', '#1677ff', 1, 'PROD',
+        '2088121044820915', 0.600, 'T+1', 'https://api.lingxi.local/pay/alipay/notify', 0),
+       (2, 'WECHAT', '微信支付', '微', '#07c160', 1, 'PROD',
+        '1628402931', 0.600, 'T+1', 'https://api.lingxi.local/pay/wechat/notify', 0),
+       (3, 'UNIONPAY', '银联云闪付', '银', '#e22018', 1, 'PROD',
+        '898110248160221', 0.500, 'T+1', 'https://api.lingxi.local/pay/unionpay/notify', 0),
+       (4, 'STRIPE', 'Stripe', 'S', '#635bff', 1, 'PROD',
+        'acct_1Q8xLingxiDemo', 2.900, 'T+3', 'https://api.lingxi.local/pay/stripe/webhook', 0),
+       (5, 'PAYPAL', 'PayPal', 'P', '#003087', 0, 'SANDBOX',
+        'LINGXI-DEMO-8891', 3.400, 'T+3', 'https://api.lingxi.local/pay/paypal/notify', 0),
+       (6, 'APPLEPAY', 'Apple Pay', 'A', '#a3a3a3', 1, 'PROD',
+        'merchant.ai.lingxi.web', 0.600, 'T+1', 'https://api.lingxi.local/pay/apple/notify', 0),
+       (7, 'REDEEM', '兑换码', '兑', '#f59e0b', 1, 'PROD',
+        '—', 0.000, '即时到账', '—', 0),
+       (8, 'BANK_TRANSFER', '银行转账', '银', '#10b981', 0, 'SANDBOX',
+        '—', 0.000, 'T+7', '—', 0);

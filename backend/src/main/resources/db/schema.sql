@@ -520,3 +520,25 @@ CREATE TABLE IF NOT EXISTS usage_record (
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
   COLLATE = utf8mb4_general_ci COMMENT = '模型调用用量记录';
+
+CREATE TABLE IF NOT EXISTS provider_channel (
+    id           BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    code         VARCHAR(32)    NOT NULL COMMENT '渠道标识，与 biz_order.pay_method 对应',
+    name         VARCHAR(64)    NOT NULL COMMENT '渠道名称',
+    letter       VARCHAR(8)     NOT NULL DEFAULT '' COMMENT '列表徽标文字',
+    color        VARCHAR(16)    NOT NULL DEFAULT '#3b82f6' COMMENT '列表徽标颜色',
+    enabled      TINYINT        NOT NULL DEFAULT 0 COMMENT '启用：1 是 / 0 否',
+    mode         VARCHAR(16)    NOT NULL DEFAULT 'PROD' COMMENT '支付环境：PROD / SANDBOX',
+    merchant_id  VARCHAR(64)    NOT NULL DEFAULT '' COMMENT '商户号',
+    fee_rate     DECIMAL(6, 3)  NOT NULL DEFAULT 0 COMMENT '费率（%）',
+    settle_cycle VARCHAR(16)    NOT NULL DEFAULT 'T+1' COMMENT '结算周期',
+    callback_url VARCHAR(255)   NOT NULL DEFAULT '' COMMENT '支付回调地址',
+    created_at   DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at   DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    deleted      TINYINT        NOT NULL DEFAULT 0 COMMENT '逻辑删除',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_provider_channel_code (code, deleted),
+    KEY idx_provider_channel_enabled (enabled, deleted)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT = '支付渠道配置';

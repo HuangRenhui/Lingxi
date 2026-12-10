@@ -81,3 +81,47 @@ SET @lingxi_ddl = (
 PREPARE lingxi_upgrade_stmt FROM @lingxi_ddl;
 EXECUTE lingxi_upgrade_stmt;
 DEALLOCATE PREPARE lingxi_upgrade_stmt;
+
+-- ---------------------------------------------------------------------------
+-- 5. 新增支付渠道配置表与初始渠道（已有表时仅补种子数据）
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS provider_channel (
+    id           BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    code         VARCHAR(32)    NOT NULL COMMENT '渠道标识，与 biz_order.pay_method 对应',
+    name         VARCHAR(64)    NOT NULL COMMENT '渠道名称',
+    letter       VARCHAR(8)     NOT NULL DEFAULT '' COMMENT '列表徽标文字',
+    color        VARCHAR(16)    NOT NULL DEFAULT '#3b82f6' COMMENT '列表徽标颜色',
+    enabled      TINYINT        NOT NULL DEFAULT 0 COMMENT '启用：1 是 / 0 否',
+    mode         VARCHAR(16)    NOT NULL DEFAULT 'PROD' COMMENT '支付环境：PROD / SANDBOX',
+    merchant_id  VARCHAR(64)    NOT NULL DEFAULT '' COMMENT '商户号',
+    fee_rate     DECIMAL(6, 3)  NOT NULL DEFAULT 0 COMMENT '费率（%）',
+    settle_cycle VARCHAR(16)    NOT NULL DEFAULT 'T+1' COMMENT '结算周期',
+    callback_url VARCHAR(255)   NOT NULL DEFAULT '' COMMENT '支付回调地址',
+    created_at   DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at   DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    deleted      TINYINT        NOT NULL DEFAULT 0 COMMENT '逻辑删除',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_provider_channel_code (code, deleted),
+    KEY idx_provider_channel_enabled (enabled, deleted)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT = '支付渠道配置';
+
+INSERT IGNORE INTO provider_channel (id, code, name, letter, color, enabled, mode,
+                                     merchant_id, fee_rate, settle_cycle, callback_url, deleted)
+VALUES (1, 'ALIPAY', '支付宝', '支', '#1677ff', 1, 'PROD',
+        '2088121044820915', 0.600, 'T+1', 'https://api.lingxi.local/pay/alipay/notify', 0),
+       (2, 'WECHAT', '微信支付', '微', '#07c160', 1, 'PROD',
+        '1628402931', 0.600, 'T+1', 'https://api.lingxi.local/pay/wechat/notify', 0),
+       (3, 'UNIONPAY', '银联云闪付', '银', '#e22018', 1, 'PROD',
+        '898110248160221', 0.500, 'T+1', 'https://api.lingxi.local/pay/unionpay/notify', 0),
+       (4, 'STRIPE', 'Stripe', 'S', '#635bff', 1, 'PROD',
+        'acct_1Q8xLingxiDemo', 2.900, 'T+3', 'https://api.lingxi.local/pay/stripe/webhook', 0),
+       (5, 'PAYPAL', 'PayPal', 'P', '#003087', 0, 'SANDBOX',
+        'LINGXI-DEMO-8891', 3.400, 'T+3', 'https://api.lingxi.local/pay/paypal/notify', 0),
+       (6, 'APPLEPAY', 'Apple Pay', 'A', '#a3a3a3', 1, 'PROD',
+        'merchant.ai.lingxi.web', 0.600, 'T+1', 'https://api.lingxi.local/pay/apple/notify', 0),
+       (7, 'REDEEM', '兑换码', '兑', '#f59e0b', 1, 'PROD',
+        '—', 0.000, '即时到账', '—', 0),
+       (8, 'BANK_TRANSFER', '银行转账', '银', '#10b981', 0, 'SANDBOX',
+        '—', 0.000, 'T+7', '—', 0);

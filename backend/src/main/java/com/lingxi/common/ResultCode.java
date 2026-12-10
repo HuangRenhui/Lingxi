@@ -106,7 +106,8 @@ public enum ResultCode {
     /* 模型网关：9301-9399 */
     MODEL_NOT_AVAILABLE(9301, "模型暂不可用"),
     MODEL_GATEWAY_FAILED(9302, "模型服务调用失败"),
-    MODEL_CHANNEL_NOT_FOUND(9303, "模型渠道不存在");
+    MODEL_CHANNEL_NOT_FOUND(9303, "模型渠道不存在"),
+    PAYMENT_CHANNEL_NOT_FOUND(9304, "支付渠道不存在");
 
     private final int code;
     private final String message;
