@@ -5,7 +5,7 @@
       <el-button round type="primary" :loading="saving" @click="save">保存设置</el-button>
     </PageHeader>
 
-    <el-form :model="form" label-position="top" class="settings-form">
+    <el-form v-loading="loading" :model="form" label-position="top" class="settings-form">
       <section class="panel settings-panel">
         <header class="settings-head">
           <h3>基础信息</h3>
@@ -68,26 +68,29 @@
         </div>
         <p v-if="form.maintenance" class="maintenance-hint">
           <el-icon><Warning /></el-icon>
-          维护模式已开启（演示数据，不会真正影响创作空间）。
+          维护模式已开启（{{ backendMode ? '配置已保存，运行时策略生效待后续' : '演示数据，不会真正影响创作空间' }}）。
         </p>
       </section>
     </el-form>
 
     <section class="panel settings-foot">
-      <span>设置保存在本地浏览器，仅用于前端演示。</span>
+      <span>{{ backendMode ? '设置保存在后端，运行时策略生效待后续。' : '设置保存在本地浏览器，仅用于前端演示。' }}</span>
       <el-button round type="primary" :loading="saving" @click="save">保存设置</el-button>
     </section>
   </div>
 </template>
 
 <script setup>
-import { reactive, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import PageHeader from '@/components/PageHeader.vue'
+import { fetchAdminSettings, saveAdminSettings as saveAdminSettingsApi } from '@/api/adminSetting'
 import { loadAdminSettings, resetAdminDemoData, saveAdminSettings } from '@/mock/admin'
 import { resetDemoState } from '@/mock/account'
 
 const form = reactive(loadAdminSettings())
+const backendMode = ref(false)
+const loading = ref(false)
 const saving = ref(false)
 
 const timezones = [
@@ -97,18 +100,88 @@ const timezones = [
   { label: '(UTC+0) 欧洲/伦敦', value: 'Europe/London' }
 ]
 
-function save() {
-  saving.value = true
-  window.setTimeout(() => {
-    try {
-      saveAdminSettings({ ...form })
-      ElMessage.success('设置已保存')
-    } catch (error) {
-      ElMessage.error('设置保存失败，请重试')
-    } finally {
-      saving.value = false
+function normalizeSettings(row) {
+  const defaults = loadAdminSettings()
+  return {
+    siteName: row.siteName || defaults.siteName,
+    supportEmail: row.supportEmail || defaults.supportEmail,
+    announcement: row.announcement ?? defaults.announcement,
+    allowRegister: typeof row.allowRegister === 'boolean' ? row.allowRegister : defaults.allowRegister,
+    defaultCredits: Number.isFinite(Number(row.defaultCredits)) ? Number(row.defaultCredits) : defaults.defaultCredits,
+    maxRounds: Number.isFinite(Number(row.maxRounds)) ? Number(row.maxRounds) : defaults.maxRounds,
+    defaultTimezone: row.defaultTimezone || defaults.defaultTimezone,
+    maxConcurrent: Number.isFinite(Number(row.maxConcurrent)) ? Number(row.maxConcurrent) : defaults.maxConcurrent,
+    maintenance: typeof row.maintenance === 'boolean' ? row.maintenance : defaults.maintenance
+  }
+}
+
+function payload() {
+  return {
+    siteName: form.siteName,
+    supportEmail: form.supportEmail,
+    announcement: form.announcement,
+    allowRegister: form.allowRegister,
+    defaultCredits: Number(form.defaultCredits),
+    maxRounds: Number(form.maxRounds),
+    defaultTimezone: form.defaultTimezone,
+    maxConcurrent: Number(form.maxConcurrent),
+    maintenance: form.maintenance
+  }
+}
+
+function isAuthError(error) {
+  const statusCode = error?.response?.status
+  return statusCode === 401 || statusCode === 403
+}
+
+async function loadData() {
+  loading.value = true
+  try {
+    const result = await fetchAdminSettings()
+    if (!result || typeof result.siteName !== 'string') {
+      throw new Error('系统设置接口不可用')
     }
-  }, 300)
+    backendMode.value = true
+    Object.assign(form, normalizeSettings(result))
+  } catch (error) {
+    if (isAuthError(error)) return
+    if (!error?.response?.status) {
+      backendMode.value = false
+      Object.assign(form, loadAdminSettings())
+      return
+    }
+    backendMode.value = true
+    ElMessage.error(`系统设置加载失败：${error?.message || '请稍后重试'}`)
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(loadData)
+
+async function save() {
+  saving.value = true
+  try {
+    if (!backendMode.value) {
+      saveAdminSettings({ ...form })
+      ElMessage.success('设置已保存到本地演示数据')
+      return
+    }
+    const result = await saveAdminSettingsApi(payload())
+    Object.assign(form, normalizeSettings(result))
+    ElMessage.success('设置已保存')
+  } catch (error) {
+    if (isAuthError(error)) return
+    if (!error?.response?.status) {
+      saveAdminSettings({ ...form })
+      backendMode.value = false
+      ElMessage.warning('后端不可用，设置已保存到本地演示数据')
+      return
+    }
+    ElMessage.error(`设置保存失败：${error?.message || '请稍后重试'}`)
+  } finally {
+    saving.value = false
+  }
 }
 
 async function restoreDemo() {
@@ -120,6 +193,11 @@ async function restoreDemo() {
     })
     resetAdminDemoData()
     resetDemoState()
+    if (backendMode.value) {
+      Object.assign(form, loadAdminSettings())
+      ElMessage.success('本地演示数据已恢复，后端设置未改动')
+      return
+    }
     ElMessage.success('演示数据已恢复，页面即将刷新')
     setTimeout(() => window.location.reload(), 600)
   } catch (error) {

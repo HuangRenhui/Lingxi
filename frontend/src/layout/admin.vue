@@ -80,9 +80,9 @@ import { ADMIN_HOME_PATH, ADMIN_LOGIN_PATH, adminPath } from '@/config/admin'
 const route = useRoute()
 const router = useRouter()
 const adminSession = getAdminSession() || {}
-// 套餐/优惠券/计费规则/敏感词库已接真实接口，其余管理页仍为演示数据
+// 套餐/优惠券/计费规则/敏感词库/系统设置等页面已接后端接口，其余管理页仍为演示数据
 const realDataPage = computed(() =>
-  ['AdminPlans', 'AdminCoupons', 'AdminBillingRules', 'AdminModeration'].includes(String(route.name))
+  ['AdminPlans', 'AdminCoupons', 'AdminBillingRules', 'AdminModeration', 'AdminSettings'].includes(String(route.name))
 )
 
 const navGroups = [
