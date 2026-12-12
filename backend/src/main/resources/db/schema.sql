@@ -542,3 +542,20 @@ CREATE TABLE IF NOT EXISTS provider_channel (
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
   COLLATE = utf8mb4_general_ci COMMENT = '支付渠道配置';
+
+CREATE TABLE IF NOT EXISTS system_setting (
+    id            BIGINT        NOT NULL AUTO_INCREMENT COMMENT '主键',
+    setting_key   VARCHAR(64)   NOT NULL COMMENT '设置键',
+    setting_value VARCHAR(500)  NOT NULL DEFAULT '' COMMENT '设置值，字符串统一保存',
+    category      VARCHAR(32)   NOT NULL DEFAULT 'GENERAL' COMMENT '分类：GENERAL / REGISTRATION / RUNTIME',
+    description   VARCHAR(255)  NOT NULL DEFAULT '' COMMENT '设置说明',
+    updated_by    VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '最后更新人',
+    created_at    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    deleted       TINYINT       NOT NULL DEFAULT 0 COMMENT '逻辑删除',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_system_setting_key (setting_key, deleted),
+    KEY idx_system_setting_category (category, deleted)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT = '系统设置';

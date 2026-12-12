@@ -125,3 +125,34 @@ VALUES (1, 'ALIPAY', '支付宝', '支', '#1677ff', 1, 'PROD',
         '—', 0.000, '即时到账', '—', 0),
        (8, 'BANK_TRANSFER', '银行转账', '银', '#10b981', 0, 'SANDBOX',
         '—', 0.000, 'T+7', '—', 0);
+
+-- ---------------------------------------------------------------------------
+-- 6. 新增系统设置表与默认配置
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS system_setting (
+    id            BIGINT        NOT NULL AUTO_INCREMENT COMMENT '主键',
+    setting_key   VARCHAR(64)   NOT NULL COMMENT '设置键',
+    setting_value VARCHAR(500)  NOT NULL DEFAULT '' COMMENT '设置值，字符串统一保存',
+    category      VARCHAR(32)   NOT NULL DEFAULT 'GENERAL' COMMENT '分类：GENERAL / REGISTRATION / RUNTIME',
+    description   VARCHAR(255)  NOT NULL DEFAULT '' COMMENT '设置说明',
+    updated_by    VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '最后更新人',
+    created_at    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    deleted       TINYINT       NOT NULL DEFAULT 0 COMMENT '逻辑删除',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_system_setting_key (setting_key, deleted),
+    KEY idx_system_setting_category (category, deleted)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT = '系统设置';
+
+INSERT IGNORE INTO system_setting (setting_key, setting_value, category, description, updated_by, deleted)
+VALUES ('siteName', '灵犀', 'GENERAL', '站点名称', 'system', 0),
+       ('supportEmail', 'support@lingxi.local', 'GENERAL', '客服邮箱', 'system', 0),
+       ('announcement', '欢迎使用灵犀管理后台，当前数据为本地演示数据。', 'GENERAL', '站点公告', 'system', 0),
+       ('allowRegister', 'true', 'REGISTRATION', '是否允许新用户注册', 'system', 0),
+       ('defaultCredits', '2', 'REGISTRATION', '新用户赠送积分', 'system', 0),
+       ('maxRounds', '50', 'REGISTRATION', '默认任务最大轮次', 'system', 0),
+       ('defaultTimezone', 'Asia/Shanghai', 'REGISTRATION', '默认时区', 'system', 0),
+       ('maxConcurrent', '3', 'RUNTIME', '单用户并发任务上限', 'system', 0),
+       ('maintenance', 'false', 'RUNTIME', '维护模式', 'system', 0);
