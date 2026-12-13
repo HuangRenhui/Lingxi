@@ -88,11 +88,10 @@
           使用 Apple 登录
         </button>
 
-        <div v-if="isMock" class="switch-line">
+        <div class="switch-line">
           还没有账户？
           <button type="button" class="text-link" @click="toRegister">注册</button>
         </div>
-        <p v-else class="demo-tip">注册功能暂未开放，请联系管理员开通账号。</p>
       </template>
 
       <template v-else>
@@ -167,6 +166,7 @@ const router = useRouter()
 const store = useStore()
 
 const isMock = MOCK_ENABLED
+const inviteCode = route.query.ref ? String(route.query.ref) : ''
 const mode = ref('login')
 const loading = ref(false)
 const sending = ref(false)
@@ -259,10 +259,6 @@ async function submitLogin() {
 }
 
 async function sendCode() {
-  if (!isMock) {
-    ElMessage.info('注册功能暂未开放')
-    return
-  }
   const email = registerForm.email.trim()
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     ElMessage.warning('请先输入有效的电子邮件')
@@ -285,10 +281,6 @@ async function sendCode() {
 }
 
 async function submitRegister() {
-  if (!isMock) {
-    ElMessage.info('注册功能暂未开放，请联系管理员开通账号')
-    return
-  }
   const valid = await registerFormRef.value.validate().catch(() => false)
   if (!valid) return
   loading.value = true
@@ -296,7 +288,9 @@ async function submitRegister() {
     await store.dispatch('user/register', {
       email: registerForm.email.trim(),
       code: registerForm.code.trim(),
-      password: registerForm.password
+      password: registerForm.password,
+      inviteCode,
+      channel: inviteCode ? '邀请链接' : ''
     })
     ElMessage.success('注册成功，已自动登录')
     goNext()
@@ -308,12 +302,13 @@ async function submitRegister() {
 }
 
 function toRegister() {
-  // 真实后端尚未提供注册/验证码接口，生产环境只保留登录入口。
-  if (!isMock) return
   registerForm.email = ''
   registerForm.code = ''
   registerForm.password = ''
   mode.value = 'register'
+  if (inviteCode) {
+    ElMessage.info('已识别邀请码，注册后将自动绑定推荐关系')
+  }
 }
 
 function toLogin() {

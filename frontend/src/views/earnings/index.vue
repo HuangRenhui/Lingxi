@@ -8,14 +8,14 @@
     </PageHeader>
 
     <section class="stat-grid">
-      <StatCard label="推荐订单总金额" :value="`¥${money(state.totalAmount)}`" icon="Money" hint="被邀请者累计消费" />
-      <StatCard label="总推荐奖励" :value="`¥${money(state.totalReward)}`" icon="Coin" :hint="`当前可提现`">
+      <StatCard label="推荐订单总金额" :value="`¥${money(overview.totalAmount)}`" icon="Money" hint="被邀请者累计首充" />
+      <StatCard label="待提现奖励" :value="`¥${money(overview.pendingReward)}`" icon="Coin" hint="可提现到钱包">
         <template #action>
-          <el-button link type="primary" @click="withdraw">提现</el-button>
+          <el-button link type="primary" :loading="loading" @click="withdraw">提现</el-button>
         </template>
       </StatCard>
-      <StatCard label="推荐收益百分比" :value="summary.rate" unit="%" icon="Discount" hint="按被邀请者消费金额持续计算" />
-      <StatCard label="邀请者总数" :value="state.invitees" unit="人" icon="User" :hint="`已展示 ${records.length} 条明细`" />
+      <StatCard label="单次邀请奖励" :value="money(overview.inviteReward)" unit="积分" icon="Discount" hint="规则配置的邀请人奖励" />
+      <StatCard label="邀请者总数" :value="overview.invitees" unit="人" icon="User" :hint="`共 ${overview.records.total} 条明细`" />
     </section>
 
     <section class="promo panel">
@@ -38,15 +38,15 @@
         <div class="level-now">
           <div>
             <span class="muted">当前级别</span>
-            <strong>{{ summary.level }} 会员</strong>
+            <strong>{{ overview.level }} 会员</strong>
           </div>
           <div>
             <span class="muted">下一级别</span>
-            <strong>{{ summary.nextLevel }} 会员</strong>
+            <strong>{{ overview.nextLevel }} 会员</strong>
           </div>
         </div>
-        <el-progress :percentage="summary.progress" :stroke-width="6" :show-text="false" color="#3b82f6" />
-        <div class="progress-label">距下一级别还需 {{ summary.needMore }} 位有效邀请</div>
+        <el-progress :percentage="overview.progress" :stroke-width="6" :show-text="false" color="#3b82f6" />
+        <div class="progress-label">距下一级别还需 {{ overview.needMore }} 位有效邀请</div>
 
         <el-table :data="levels" class="level-table" size="small">
           <el-table-column prop="level" label="级别" width="128" />
@@ -61,7 +61,7 @@
         </div>
         <p class="muted link-hint">好友通过此链接注册后，将自动绑定推荐关系。</p>
         <div class="link-row">
-          <el-input :model-value="referralLink" readonly />
+          <el-input :model-value="overview.referralLink" readonly />
           <el-button @click="copyLink">复制</el-button>
         </div>
 
@@ -75,7 +75,7 @@
     </section>
 
     <el-drawer v-model="detailVisible" title="推荐明细" size="560px">
-      <el-table :data="paged" size="small">
+      <el-table :data="overview.records.list" size="small" v-loading="loading">
         <el-table-column label="被邀请人" min-width="140">
           <template #default="{ row }">
             <div class="invitee">
@@ -106,8 +106,8 @@
           </template>
         </el-table-column>
       </el-table>
-      <TablePager v-model:page="page" :total="records.length" />
-      <p class="drawer-tip">奖励按被邀请者实际消费金额的 {{ summary.rate }}% 计算，按月结算到钱包。</p>
+      <TablePager v-model:page="page" :total="overview.records.total" />
+      <p class="drawer-tip">邀请人奖励在首充后生成，可在收益页提现到钱包；被邀请人奖励首充后直接到账。</p>
     </el-drawer>
 
     <el-dialog v-model="templateVisible" title="推广模板" width="600px">
@@ -128,39 +128,35 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { writeJson } from '@/utils/storage'
-import dayjs from 'dayjs'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import TablePager from '@/components/TablePager.vue'
-import {
-  appendWalletLog,
-  referralRecords,
-  referralSummary,
-  referralTemplates
-} from '@/mock/account'
-import { creditSummary, grantReward } from '@/mock/credits'
+import { referralTemplates } from '@/mock/account'
+import { getReferralOverview, withdrawReferral } from '@/api/referral'
 
-const STATE_KEY = 'lingxi-referral-state'
-
-const referralLink = 'https://lingxi.app/register?ref=AI-STUDIO'
-const summary = referralSummary
-const records = referralRecords
 const templates = referralTemplates
 const detailVisible = ref(false)
 const templateVisible = ref(false)
 const page = ref(1)
 const pageSize = 10
+const loading = ref(false)
 
-const state = reactive(loadState())
-
-const paged = computed(() =>
-  records.slice((page.value - 1) * pageSize, page.value * pageSize)
-)
-
-const activeCount = computed(() => records.filter(item => item.status === '有效').length)
+const overview = reactive({
+  totalAmount: 0,
+  pendingReward: 0,
+  paidReward: 0,
+  inviteReward: 0,
+  invitees: 0,
+  activeInvitees: 0,
+  level: 'L1',
+  nextLevel: 'L2',
+  progress: 0,
+  needMore: 5,
+  referralLink: '',
+  records: { list: [], total: 0, page: 1, size: pageSize }
+})
 
 const levels = [
   { level: 'L1 一级会员', member: '5%', referral: '1%' },
@@ -196,25 +192,20 @@ function buildQrCells(size) {
   return cells
 }
 
-function loadState() {
-  const fallback = {
-    totalAmount: referralSummary.totalAmount,
-    totalReward: referralSummary.totalReward,
-    invitees: referralSummary.invitees
-  }
+async function loadOverview() {
+  loading.value = true
   try {
-    const raw = localStorage.getItem(STATE_KEY)
-    return raw ? { ...fallback, ...JSON.parse(raw) } : fallback
+    const data = await getReferralOverview({ page: page.value, size: pageSize })
+    Object.assign(overview, data)
   } catch (error) {
-    return fallback
+    // 错误提示由请求拦截器统一处理
+  } finally {
+    loading.value = false
   }
 }
 
-function persistState() {
-  if (!writeJson(STATE_KEY, state)) {
-    ElMessage.warning('本地存储不可用，推荐收益仅保留到刷新前')
-  }
-}
+watch(page, loadOverview)
+onMounted(loadOverview)
 
 function money(value) {
   return Number(value).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -230,7 +221,7 @@ function statusOf(status) {
 
 async function copyLink() {
   try {
-    await navigator.clipboard.writeText(referralLink)
+    await navigator.clipboard.writeText(overview.referralLink)
     ElMessage.success('推荐链接已复制')
   } catch (error) {
     ElMessage.warning('当前环境不支持剪贴板，请手动复制')
@@ -247,44 +238,26 @@ async function copyTemplate(item) {
 }
 
 async function withdraw() {
-  if (state.totalReward <= 0) {
+  if (!(Number(overview.pendingReward) > 0)) {
     ElMessage.info('当前没有可提现的推荐奖励')
     return
   }
   try {
     await ElMessageBox.confirm(
-      `确认将 ¥${money(state.totalReward)} 推荐奖励转入钱包余额？`,
+      `确认将 ¥${money(overview.pendingReward)} 推荐奖励转入钱包余额？`,
       '提现到钱包',
       { confirmButtonText: '确认转入', cancelButtonText: '取消' }
     )
   } catch (error) {
     return
   }
-  const amount = Number(Number(state.totalReward || 0).toFixed(2))
-  if (!(amount > 0)) {
-    ElMessage.info('当前没有可提现的推荐奖励')
-    return
+  try {
+    const amount = await withdrawReferral({})
+    ElMessage.success(`已转入钱包 ¥${money(amount)}`)
+    await loadOverview()
+  } catch (error) {
+    // 错误提示由请求拦截器统一处理
   }
-  // 推荐奖励属于「奖励积分」：独立批次、带到期时间，可在钱包页查看明细
-  grantReward({
-    name: '推荐奖励',
-    source: 'referral',
-    amount,
-    expiresAt: dayjs().add(1, 'year').endOf('day').format('YYYY-MM-DD HH:mm'),
-    note: '推荐奖励提现到钱包'
-  })
-  const summary = creditSummary()
-  appendWalletLog({
-    id: `wl-${Date.now()}`,
-    createdAt: dayjs().format('YYYY-MM-DD HH:mm'),
-    type: '奖励',
-    amount,
-    balance: summary.total,
-    note: '推荐奖励提现到钱包'
-  })
-  state.totalReward = 0
-  persistState()
-  ElMessage.success(`已转入钱包 ¥${money(amount)}`)
 }
 </script>
 

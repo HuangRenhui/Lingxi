@@ -259,6 +259,8 @@ const BACKEND_PATH_PATTERNS = [
   /^\/admin\/billing-rules(\/|$)/,
   /^\/admin\/model-channels(\/|$)/,
   /^\/models(\/|$)/,
+  /^\/auth\/(register|email-code)(\/|$)/,
+  /^\/referrals(\/|$)/,
   /^\/chat(\/|$)/
 ]
 

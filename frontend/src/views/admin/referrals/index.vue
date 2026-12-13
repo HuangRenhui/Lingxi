@@ -33,10 +33,10 @@
     <section v-if="tab === 'records'" class="panel table-panel">
       <div class="table-head">
         <h3>推荐记录</h3>
-        <span v-if="!rules.enabled">推荐计划已停用 · 共 {{ filtered.length }} 条记录</span>
-        <span v-else>共 {{ filtered.length }} 条记录</span>
+        <span v-if="!rules.enabled">推荐计划已停用 · 共 {{ backendMode ? total : filtered.length }} 条记录</span>
+        <span v-else>共 {{ backendMode ? total : filtered.length }} 条记录</span>
       </div>
-      <el-table :data="paged">
+      <el-table v-loading="loading" :data="paged">
         <el-table-column label="邀请人" min-width="160">
           <template #default="{ row }">
             <div class="user-cell">
@@ -97,7 +97,7 @@
           v-model:current-page="page"
           layout="prev, pager, next"
           :page-size="pageSize"
-          :total="filtered.length"
+          :total="backendMode ? total : filtered.length"
           background
         />
       </div>
@@ -106,7 +106,7 @@
     <section v-else class="panel rules-panel">
       <div class="table-head">
         <h3>奖励规则</h3>
-        <span>保存后对新的推荐关系生效</span>
+        <span>保存后对新的推荐关系生效；一期手动发放不校验发放条件</span>
       </div>
 
       <el-form label-position="top" class="rules-form">
@@ -164,12 +164,18 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import TabStrip from '@/components/TabStrip.vue'
+import {
+  fetchAdminReferrals,
+  grantAdminReferral,
+  saveAdminReferralRules,
+  voidAdminReferral
+} from '@/api/adminReferral'
 import {
   defaultReferralRules,
   loadAdminReferrals,
@@ -185,11 +191,18 @@ import { downloadCsv } from '@/utils/csv'
 import { matchKeyword } from '@/utils/text'
 
 const referrals = ref(loadAdminReferrals())
+const backendMode = ref(false)
+const backendStats = ref(null)
+const total = ref(0)
+const loading = ref(false)
+const savingRules = ref(false)
 const tab = ref('records')
 const keyword = ref('')
 const status = ref('all')
 const page = ref(1)
 const pageSize = 10
+let requestSeq = 0
+let debounceTimer = null
 
 const tabs = [
   { key: 'records', label: '推荐记录' },
@@ -210,10 +223,104 @@ const statusTag = {
 
 const rules = reactive(loadReferralRules())
 
+function normalizeRecord(row) {
+  return {
+    id: row.id,
+    inviter: row.inviter || '用户 -',
+    inviterUsername: row.inviterUsername || '',
+    invitee: row.invitee || '用户 -',
+    inviteeUsername: row.inviteeUsername || '',
+    channel: row.channel || '邀请链接',
+    status: row.status || 'PENDING',
+    reward: Number(row.reward || 0),
+    registeredAt: row.registeredAt || '',
+    grantedAt: row.grantedAt || '',
+    note: row.note || ''
+  }
+}
+
+function normalizeRules(row) {
+  return {
+    ...defaultReferralRules,
+    ...row,
+    enabled: Boolean(row.enabled),
+    posterEnabled: Boolean(row.posterEnabled)
+  }
+}
+
+function isAuthError(error) {
+  const statusCode = error?.response?.status
+  return statusCode === 401 || statusCode === 403
+}
+
+function queryParams(targetPage = page.value) {
+  const params = { page: targetPage, size: pageSize }
+  const text = keyword.value.trim()
+  if (text) params.keyword = text
+  if (status.value !== 'all') params.status = status.value
+  return params
+}
+
+async function loadData() {
+  if (debounceTimer) {
+    clearTimeout(debounceTimer)
+    debounceTimer = null
+  }
+  const seq = ++requestSeq
+  loading.value = true
+  try {
+    const result = await fetchAdminReferrals(queryParams())
+    if (seq !== requestSeq) return
+    if (!result || !Array.isArray(result.records?.list)) {
+      throw new Error('推荐管理接口不可用')
+    }
+    backendMode.value = true
+    referrals.value = result.records.list.map(normalizeRecord)
+    total.value = Number(result.records.total || 0)
+    backendStats.value = result.stats || null
+    Object.assign(rules, normalizeRules(result.rules || {}))
+  } catch (error) {
+    if (seq !== requestSeq || isAuthError(error)) return
+    if (!error?.response?.status) {
+      backendMode.value = false
+      backendStats.value = null
+      referrals.value = loadAdminReferrals().map(normalizeRecord)
+      total.value = referrals.value.length
+      Object.assign(rules, normalizeRules(loadReferralRules()))
+      return
+    }
+    backendMode.value = true
+    referrals.value = []
+    total.value = 0
+    backendStats.value = null
+    ElMessage.error(`推荐记录加载失败：${error?.message || '请稍后重试'}`)
+  } finally {
+    if (seq === requestSeq) loading.value = false
+  }
+}
+
+function scheduleLoad(delay = 250) {
+  if (debounceTimer) clearTimeout(debounceTimer)
+  debounceTimer = setTimeout(loadData, delay)
+}
+
+onMounted(loadData)
+
+watch([keyword, status], () => {
+  page.value = 1
+  scheduleLoad()
+})
+
+watch(page, () => scheduleLoad(0))
+
+watch(tab, value => {
+  if (value === 'records') scheduleLoad(0)
+})
+
 const filtered = computed(() => {
+  if (backendMode.value) return referrals.value
   const text = keyword.value.trim().toLowerCase()
   return referrals.value.filter(item => {
-    // 演示数据可能缺字段，统一用 matchKeyword 做空值安全的下匹配
     const matchKeywordText = matchKeyword(
       text,
       item.inviter,
@@ -227,9 +334,21 @@ const filtered = computed(() => {
   })
 })
 
-const paged = computed(() => filtered.value.slice((page.value - 1) * pageSize, page.value * pageSize))
+const paged = computed(() =>
+  backendMode.value
+    ? referrals.value
+    : filtered.value.slice((page.value - 1) * pageSize, page.value * pageSize)
+)
 
 const stats = computed(() => {
+  if (backendMode.value && backendStats.value) {
+    return {
+      total: Number(backendStats.value.total || 0),
+      granted: Number(backendStats.value.granted || 0),
+      pending: Number(backendStats.value.pending || 0),
+      rewardPaid: Number(backendStats.value.rewardPaid || 0)
+    }
+  }
   const granted = referrals.value.filter(item => item.status === 'GRANTED')
   return {
     total: referrals.value.length,
@@ -239,43 +358,30 @@ const stats = computed(() => {
   }
 })
 
-watch([keyword, status, tab], () => {
-  page.value = 1
-})
-
 function resetFilters() {
   keyword.value = ''
   status.value = 'all'
 }
 
-async function grant(row) {
-  if (!rules.enabled) {
-    ElMessage.warning('推荐计划已停用，请先在「奖励规则」中启用后再发放奖励')
-    return
-  }
+function fallbackToLocal(message) {
+  backendMode.value = false
+  backendStats.value = null
+  saveAdminReferrals(referrals.value)
+  total.value = referrals.value.length
+  ElMessage.warning(message)
+}
 
-  try {
-    await ElMessageBox.confirm(
-      `确认向 ${row.inviter} 发放 ${Number(row.reward).toFixed(2)} 积分推荐奖励吗？`,
-      '发放奖励',
-      { confirmButtonText: '发放', cancelButtonText: '取消', type: 'warning' }
-    )
-  } catch (error) {
-    return
-  }
-
+function grantLocally(row) {
   const now = dayjs().format('YYYY-MM-DD HH:mm')
   const users = loadAdminUsers()
   const target = users.find(user => user.username === row.inviterUsername)
   if (!target) {
     ElMessage.error('未找到邀请人账户，无法发放奖励')
-    return
+    return false
   }
-
   const nextBalance = Number(((Number(target.credits) || 0) + Number(row.reward)).toFixed(2))
   target.credits = nextBalance
   saveAdminUsers(users)
-
   const transactions = loadCreditTransactions()
   transactions.unshift({
     id: `ctx-${Date.now()}`,
@@ -289,11 +395,44 @@ async function grant(row) {
     operator: '演示管理员'
   })
   saveCreditTransactions(transactions)
-
   row.status = 'GRANTED'
   row.grantedAt = now
   saveAdminReferrals(referrals.value)
-  ElMessage.success(`已向 ${row.inviter} 发放 ${Number(row.reward).toFixed(2)} 积分`)
+  return true
+}
+
+async function grant(row) {
+  if (!rules.enabled) {
+    ElMessage.warning('推荐计划已停用，请先在「奖励规则」中启用后再发放奖励')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确认向 ${row.inviter} 发放 ${Number(row.reward).toFixed(2)} 积分推荐奖励吗？`,
+      '发放奖励',
+      { confirmButtonText: '发放', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch (error) {
+    return
+  }
+  if (backendMode.value) {
+    try {
+      const saved = await grantAdminReferral(row.id)
+      Object.assign(row, normalizeRecord(saved))
+      ElMessage.success(`已向 ${row.inviter} 发放 ${Number(row.reward).toFixed(2)} 积分`)
+    } catch (error) {
+      if (isAuthError(error)) return
+      if (!error?.response?.status) {
+        if (grantLocally(row)) fallbackToLocal('后端不可用，奖励已记入本地演示数据')
+      } else {
+        ElMessage.error(`发放失败：${error?.message || '请稍后重试'}`)
+      }
+    }
+    return
+  }
+  if (grantLocally(row)) {
+    ElMessage.success(`已向 ${row.inviter} 发放 ${Number(row.reward).toFixed(2)} 积分`)
+  }
 }
 
 async function voidRecord(row) {
@@ -304,6 +443,23 @@ async function voidRecord(row) {
       { confirmButtonText: '作废', cancelButtonText: '取消', type: 'warning' }
     )
   } catch (error) {
+    return
+  }
+  if (backendMode.value) {
+    try {
+      const saved = await voidAdminReferral(row.id)
+      Object.assign(row, normalizeRecord(saved))
+      ElMessage.success('该笔推荐奖励已作废')
+    } catch (error) {
+      if (isAuthError(error)) return
+      if (!error?.response?.status) {
+        row.status = 'VOID'
+        row.grantedAt = ''
+        fallbackToLocal('后端不可用，作废已记入本地演示数据')
+      } else {
+        ElMessage.error(`作废失败：${error?.message || '请稍后重试'}`)
+      }
+    }
     return
   }
   row.status = 'VOID'
@@ -317,13 +473,13 @@ function resetRules() {
   ElMessage.info('已恢复默认规则，保存后生效')
 }
 
-function saveRules() {
+async function saveRules() {
   const linkDomain = String(rules.linkDomain || '').trim()
   if (!linkDomain) {
     ElMessage.warning('请填写邀请链接域名')
     return
   }
-  if (!/^https?:\/\/.+/i.test(linkDomain)) {
+  if (!/^https?:\/\//i.test(linkDomain)) {
     ElMessage.warning('邀请链接域名需以 http:// 或 https:// 开头')
     return
   }
@@ -331,10 +487,29 @@ function saveRules() {
     ElMessage.warning('邀请人与被邀请人奖励不能同时为 0')
     return
   }
-
-  saveReferralRules({ ...rules, linkDomain })
-  rules.linkDomain = linkDomain
-  ElMessage.success('推荐规则已保存')
+  const payload = { ...rules, linkDomain }
+  savingRules.value = true
+  try {
+    if (backendMode.value) {
+      const saved = await saveAdminReferralRules(payload)
+      Object.assign(rules, normalizeRules(saved))
+    } else {
+      saveReferralRules(payload)
+    }
+    rules.linkDomain = linkDomain
+    ElMessage.success('推荐规则已保存')
+  } catch (error) {
+    if (isAuthError(error)) return
+    if (!error?.response?.status) {
+      saveReferralRules(payload)
+      fallbackToLocal('后端不可用，规则已保存到本地演示数据')
+      ElMessage.success('推荐规则已保存到本地演示数据')
+      return
+    }
+    ElMessage.error(`规则保存失败：${error?.message || '请稍后重试'}`)
+  } finally {
+    savingRules.value = false
+  }
 }
 
 function exportCsv() {
