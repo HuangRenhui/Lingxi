@@ -159,3 +159,27 @@ VALUES ('siteName', '灵犀', 'GENERAL', '站点名称', 'system', 0),
        ('defaultTimezone', 'Asia/Shanghai', 'REGISTRATION', '默认时区', 'system', 0),
        ('maxConcurrent', '3', 'RUNTIME', '单用户并发任务上限', 'system', 0),
        ('maintenance', 'false', 'RUNTIME', '维护模式', 'system', 0);
+
+INSERT IGNORE INTO referral_relation (id, inviter_user_id, invitee_user_id, channel, status,
+                                      reward, biz_no, registered_at, granted_at, note, deleted)
+VALUES (1001, 1, 2, '邀请链接', 'PENDING', 20.000000, NULL,
+        DATE_SUB(NOW(), INTERVAL 1 DAY), NULL, '待被邀请人完成首次充值', 0),
+       (1002, 2, 1, '邀请链接', 'GRANTED', 20.000000, 'REFERRAL-1002',
+        DATE_SUB(NOW(), INTERVAL 5 DAY), DATE_SUB(NOW(), INTERVAL 5 DAY), '注册后发放', 0),
+       (1003, 1, 2, '邀请码', 'GRANTED', 30.000000, 'REFERRAL-1003',
+        DATE_SUB(NOW(), INTERVAL 13 DAY), DATE_SUB(NOW(), INTERVAL 12 DAY), '首次付费后发放', 0),
+       (1004, 2, 1, '邀请码', 'GRANTED', 20.000000, 'REFERRAL-1004',
+        DATE_SUB(NOW(), INTERVAL 23 DAY), DATE_SUB(NOW(), INTERVAL 22 DAY), '注册后发放', 0),
+       (1005, 1, 2, '邀请链接', 'PENDING', 20.000000, NULL,
+        DATE_SUB(NOW(), INTERVAL 2 DAY), NULL, '等待手动补发', 0),
+       (1006, 2, 1, '邀请码', 'VOID', 20.000000, NULL,
+        DATE_SUB(NOW(), INTERVAL 16 DAY), NULL, '重复邀请已作废', 0),
+       (1007, 1, 2, '邀请链接', 'GRANTED', 20.000000, 'REFERRAL-1007',
+        DATE_SUB(NOW(), INTERVAL 30 DAY), DATE_SUB(NOW(), INTERVAL 29 DAY), '注册后发放', 0),
+       (1008, 2, 1, '邀请链接', 'PENDING', 20.000000, NULL,
+        DATE_SUB(NOW(), INTERVAL 3 DAY), NULL, '待满足条件', 0);
+
+INSERT IGNORE INTO referral_rule (id, enabled, inviter_reward, invitee_reward, reward_condition,
+                                  valid_days, max_invites, link_domain, poster_enabled, remark, deleted)
+VALUES (1, 1, 20.000000, 10.000000, 'FIRST_PAY', 30, 50,
+        'https://lingxi.ai/invite', 1, '奖励在满足条件后自动发放，也可在推荐记录中手动补发或作废。', 0);

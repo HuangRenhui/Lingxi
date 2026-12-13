@@ -10,6 +10,7 @@ import com.lingxi.entity.BizOrder;
 import com.lingxi.entity.WalletAccount;
 import com.lingxi.mapper.BizOrderMapper;
 import com.lingxi.service.PaymentCallbackService;
+import com.lingxi.service.ReferralService;
 import com.lingxi.service.WalletService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -38,6 +39,7 @@ public class PaymentCallbackServiceImpl implements PaymentCallbackService {
 
     private final BizOrderMapper orderMapper;
     private final WalletService walletService;
+    private final ReferralService referralService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -76,6 +78,15 @@ public class PaymentCallbackServiceImpl implements PaymentCallbackService {
         if (!"PENDING".equals(status)) {
             throw new BusinessException(ResultCode.ORDER_STATUS_INVALID);
         }
+        boolean firstRecharge = false;
+        if ("RECHARGE".equals(order.getType())) {
+            // 当前订单尚未置 PAID，统计为 0 即首充；奖励幂等由邀请关系状态兜底
+            Long paid = orderMapper.selectCount(new LambdaQueryWrapper<BizOrder>()
+                    .eq(BizOrder::getUserId, order.getUserId())
+                    .eq(BizOrder::getType, "RECHARGE")
+                    .in(BizOrder::getStatus, "PAID", "REFUNDING", "REFUNDED"));
+            firstRecharge = paid == null || paid == 0;
+        }
         int affected = orderMapper.update(null, new LambdaUpdateWrapper<BizOrder>()
                 .eq(BizOrder::getId, order.getId())
                 .eq(BizOrder::getStatus, "PENDING")
@@ -87,6 +98,9 @@ public class PaymentCallbackServiceImpl implements PaymentCallbackService {
         if ("RECHARGE".equals(order.getType())) {
             walletService.credit(order.getUserId(), order.getAmount(), "RECHARGE",
                     note("充值", orderNo, transactionId), "ORDER-" + orderNo);
+            if (firstRecharge) {
+                referralService.grantOnFirstPay(order.getUserId(), order.getAmount(), orderNo);
+            }
         }
     }
 

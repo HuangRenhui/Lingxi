@@ -1,6 +1,7 @@
 package com.lingxi.service;
 
 import com.lingxi.dto.LoginRequest;
+import com.lingxi.dto.RegisterRequest;
 import com.lingxi.vo.LoginVO;
 import com.lingxi.vo.TokenRefreshVO;
 import com.lingxi.vo.UserVO;
@@ -11,6 +12,11 @@ import com.lingxi.vo.UserVO;
 public interface AuthService {
 
     LoginVO login(LoginRequest request);
+
+    /**
+     * 注册：校验邮箱验证码后创建账号，并按邀请码绑定邀请关系。
+     */
+    LoginVO register(RegisterRequest request);
 
     UserVO currentUser();
 

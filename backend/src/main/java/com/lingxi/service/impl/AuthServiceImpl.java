@@ -3,6 +3,7 @@ package com.lingxi.service.impl;
 import com.lingxi.common.BusinessException;
 import com.lingxi.common.ResultCode;
 import com.lingxi.dto.LoginRequest;
+import com.lingxi.dto.RegisterRequest;
 import com.lingxi.entity.SysUser;
 import com.lingxi.mapper.SysUserMapper;
 import com.lingxi.security.JwtTokenProvider;
@@ -11,6 +12,8 @@ import com.lingxi.security.LoginUser;
 import com.lingxi.security.SecurityUtils;
 import com.lingxi.security.TokenBlacklistService;
 import com.lingxi.service.AuthService;
+import com.lingxi.service.EmailCodeService;
+import com.lingxi.service.ReferralService;
 import com.lingxi.vo.LoginVO;
 import com.lingxi.vo.TokenRefreshVO;
 import com.lingxi.vo.UserVO;
@@ -19,6 +22,7 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.util.Locale;
@@ -34,17 +38,23 @@ public class AuthServiceImpl implements AuthService {
     private final JwtTokenProvider jwtTokenProvider;
     private final LoginAttemptService loginAttemptService;
     private final TokenBlacklistService tokenBlacklistService;
+    private final EmailCodeService emailCodeService;
+    private final ReferralService referralService;
 
     public AuthServiceImpl(SysUserMapper sysUserMapper,
                            PasswordEncoder passwordEncoder,
                            JwtTokenProvider jwtTokenProvider,
                            LoginAttemptService loginAttemptService,
-                           TokenBlacklistService tokenBlacklistService) {
+                           TokenBlacklistService tokenBlacklistService,
+                           EmailCodeService emailCodeService,
+                           ReferralService referralService) {
         this.sysUserMapper = sysUserMapper;
         this.passwordEncoder = passwordEncoder;
         this.jwtTokenProvider = jwtTokenProvider;
         this.loginAttemptService = loginAttemptService;
         this.tokenBlacklistService = tokenBlacklistService;
+        this.emailCodeService = emailCodeService;
+        this.referralService = referralService;
     }
 
     @Override
@@ -69,13 +79,33 @@ public class AuthServiceImpl implements AuthService {
         // 登录成功清除失败计数，避免影响后续正常登录。
         loginAttemptService.onSuccess(attemptKey);
 
-        LoginVO vo = new LoginVO();
-        // Token 中只携带 id/username/role，敏感字段（密码等）不会进入 JWT。
-        vo.setToken(jwtTokenProvider.generateToken(user.getId(), user.getUsername(), user.getRole()));
-        vo.setTokenType("Bearer");
-        vo.setExpiresIn(jwtTokenProvider.getExpireMinutes());
-        vo.setUser(toUserVO(user));
-        return vo;
+        return buildLoginVO(user);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public LoginVO register(RegisterRequest request) {
+        String email = request.getEmail().trim();
+        String username = email.toLowerCase(Locale.ROOT);
+        emailCodeService.verify(email, request.getCode());
+        if (request.getPassword().matches("\\d+")) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "密码不能为纯数字");
+        }
+        Long exists = sysUserMapper.selectCount(new LambdaQueryWrapper<SysUser>()
+                .eq(SysUser::getUsername, username));
+        if (exists != null && exists > 0) {
+            throw new BusinessException(ResultCode.DATA_CONFLICT.getCode(), "该邮箱已注册");
+        }
+        SysUser user = new SysUser();
+        user.setUsername(username);
+        user.setPassword(passwordEncoder.encode(request.getPassword()));
+        user.setNickname(email.substring(0, email.indexOf('@')));
+        user.setRole("USER");
+        user.setStatus(1);
+        sysUserMapper.insert(user);
+        // 邀请码非法时静默跳过，不影响注册主流程
+        referralService.bindOnRegister(user.getId(), request.getInviteCode(), request.getChannel());
+        return buildLoginVO(user);
     }
 
     @Override
@@ -156,6 +186,16 @@ public class AuthServiceImpl implements AuthService {
             return 0L;
         }
         return (claims.getExpiration().getTime() - System.currentTimeMillis()) / 1000L;
+    }
+
+    private LoginVO buildLoginVO(SysUser user) {
+        LoginVO vo = new LoginVO();
+        // Token 中只携带 id/username/role，敏感字段（密码等）不会进入 JWT。
+        vo.setToken(jwtTokenProvider.generateToken(user.getId(), user.getUsername(), user.getRole()));
+        vo.setTokenType("Bearer");
+        vo.setExpiresIn(jwtTokenProvider.getExpireMinutes());
+        vo.setUser(toUserVO(user));
+        return vo;
     }
 
     private UserVO toUserVO(SysUser user) {

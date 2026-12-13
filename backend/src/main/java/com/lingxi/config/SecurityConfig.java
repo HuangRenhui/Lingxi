@@ -46,6 +46,8 @@ public class SecurityConfig {
             "/api/auth/login",
             "/api/auth/logout",
             "/api/auth/refresh",
+            "/api/auth/email-code",
+            "/api/auth/register",
             // WebSocket 握手不携带 JWT；设备身份由配对令牌校验。握手地址不受注解前缀影响，
             // 但前端按 /api/ws/device 拼接，两个地址都需放行。
             "/ws/device",

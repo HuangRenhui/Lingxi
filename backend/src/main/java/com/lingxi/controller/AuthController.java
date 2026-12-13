@@ -3,8 +3,11 @@ package com.lingxi.controller;
 import com.lingxi.common.BusinessException;
 import com.lingxi.common.Result;
 import com.lingxi.common.ResultCode;
+import com.lingxi.dto.EmailCodeRequest;
 import com.lingxi.dto.LoginRequest;
+import com.lingxi.dto.RegisterRequest;
 import com.lingxi.service.AuthService;
+import com.lingxi.service.EmailCodeService;
 import com.lingxi.vo.LoginVO;
 import com.lingxi.vo.TokenRefreshVO;
 import com.lingxi.vo.UserVO;
@@ -29,15 +32,29 @@ import jakarta.validation.Valid;
 public class AuthController {
 
     private final AuthService authService;
+    private final EmailCodeService emailCodeService;
 
-    public AuthController(AuthService authService) {
+    public AuthController(AuthService authService, EmailCodeService emailCodeService) {
         this.authService = authService;
+        this.emailCodeService = emailCodeService;
     }
 
     @PostMapping("/login")
     @Operation(summary = "账号密码登录")
     public Result<LoginVO> login(@Valid @RequestBody LoginRequest request) {
         return Result.success(authService.login(request));
+    }
+
+    @PostMapping("/email-code")
+    @Operation(summary = "发送注册邮箱验证码")
+    public Result<String> sendEmailCode(@Valid @RequestBody EmailCodeRequest request) {
+        return Result.success(emailCodeService.generate(request.getEmail()));
+    }
+
+    @PostMapping("/register")
+    @Operation(summary = "用户注册并绑定邀请关系")
+    public Result<LoginVO> register(@Valid @RequestBody RegisterRequest request) {
+        return Result.success(authService.register(request));
     }
 
     @GetMapping("/profile")

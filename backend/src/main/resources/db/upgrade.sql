@@ -211,3 +211,121 @@ SET @lingxi_ddl = (
 PREPARE lingxi_upgrade_stmt FROM @lingxi_ddl;
 EXECUTE lingxi_upgrade_stmt;
 DEALLOCATE PREPARE lingxi_upgrade_stmt;
+
+-- ---------------------------------------------------------------------------
+-- 8. 新增邀请关系与推荐规则表（已有表时仅补默认数据）
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS referral_relation (
+    id              BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    inviter_user_id BIGINT         NOT NULL COMMENT '邀请人用户 ID',
+    invitee_user_id BIGINT         NOT NULL COMMENT '被邀请人用户 ID',
+    channel         VARCHAR(32)    NOT NULL DEFAULT '邀请链接' COMMENT '邀请渠道',
+    status          VARCHAR(16)    NOT NULL DEFAULT 'PENDING' COMMENT 'PENDING / GRANTED / VOID',
+    reward          DECIMAL(18, 6) NOT NULL DEFAULT 0 COMMENT '邀请人奖励积分',
+    paid_amount     DECIMAL(18, 6) NOT NULL DEFAULT 0 COMMENT '被邀请人首充金额',
+    paid_out        TINYINT        NOT NULL DEFAULT 0 COMMENT '邀请人奖励是否已提现：0 否 / 1 是',
+    biz_no          VARCHAR(64)             DEFAULT NULL COMMENT '钱包流水幂等键：REFERRAL-<关系ID>',
+    registered_at   DATETIME                DEFAULT NULL COMMENT '被邀请人注册时间',
+    granted_at      DATETIME                DEFAULT NULL COMMENT '奖励发放时间',
+    note            VARCHAR(255)   NOT NULL DEFAULT '' COMMENT '备注',
+    created_at      DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at      DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    deleted         TINYINT        NOT NULL DEFAULT 0 COMMENT '逻辑删除',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_referral_relation_biz_no (biz_no),
+    KEY idx_referral_relation_status (status, deleted, id),
+    KEY idx_referral_relation_inviter (inviter_user_id, deleted, id)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT = '邀请关系与奖励发放';
+
+CREATE TABLE IF NOT EXISTS referral_rule (
+    id              BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    enabled         TINYINT        NOT NULL DEFAULT 1 COMMENT '推荐计划是否启用',
+    inviter_reward  DECIMAL(18, 6) NOT NULL DEFAULT 0 COMMENT '邀请人奖励积分',
+    invitee_reward  DECIMAL(18, 6) NOT NULL DEFAULT 0 COMMENT '被邀请人奖励积分，一期只展示',
+    reward_condition VARCHAR(16)   NOT NULL DEFAULT 'FIRST_PAY' COMMENT 'REGISTER / FIRST_PAY，一期只展示',
+    valid_days      INT            NOT NULL DEFAULT 30 COMMENT '邀请链接有效天数',
+    max_invites     INT            NOT NULL DEFAULT 50 COMMENT '单人最大邀请数',
+    link_domain     VARCHAR(255)   NOT NULL DEFAULT '' COMMENT '邀请链接域名',
+    poster_enabled  TINYINT        NOT NULL DEFAULT 1 COMMENT '是否启用邀请海报',
+    remark          VARCHAR(255)   NOT NULL DEFAULT '' COMMENT '规则备注',
+    created_at      DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at      DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    deleted         TINYINT        NOT NULL DEFAULT 0 COMMENT '逻辑删除',
+    PRIMARY KEY (id),
+    KEY idx_referral_rule_enabled (enabled, deleted)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT = '推荐奖励规则';
+
+INSERT IGNORE INTO referral_relation (id, inviter_user_id, invitee_user_id, channel, status,
+                                      reward, biz_no, registered_at, granted_at, note, deleted)
+VALUES (1001, 1, 2, '邀请链接', 'PENDING', 20.000000, NULL,
+        DATE_SUB(NOW(), INTERVAL 1 DAY), NULL, '待被邀请人完成首次充值', 0),
+       (1002, 2, 1, '邀请链接', 'GRANTED', 20.000000, 'REFERRAL-1002',
+        DATE_SUB(NOW(), INTERVAL 5 DAY), DATE_SUB(NOW(), INTERVAL 5 DAY), '注册后发放', 0),
+       (1003, 1, 2, '邀请码', 'GRANTED', 30.000000, 'REFERRAL-1003',
+        DATE_SUB(NOW(), INTERVAL 13 DAY), DATE_SUB(NOW(), INTERVAL 12 DAY), '首次付费后发放', 0),
+       (1004, 2, 1, '邀请码', 'GRANTED', 20.000000, 'REFERRAL-1004',
+        DATE_SUB(NOW(), INTERVAL 23 DAY), DATE_SUB(NOW(), INTERVAL 22 DAY), '注册后发放', 0),
+       (1005, 1, 2, '邀请链接', 'PENDING', 20.000000, NULL,
+        DATE_SUB(NOW(), INTERVAL 2 DAY), NULL, '等待手动补发', 0),
+       (1006, 2, 1, '邀请码', 'VOID', 20.000000, NULL,
+        DATE_SUB(NOW(), INTERVAL 16 DAY), NULL, '重复邀请已作废', 0),
+       (1007, 1, 2, '邀请链接', 'GRANTED', 20.000000, 'REFERRAL-1007',
+        DATE_SUB(NOW(), INTERVAL 30 DAY), DATE_SUB(NOW(), INTERVAL 29 DAY), '注册后发放', 0),
+       (1008, 2, 1, '邀请链接', 'PENDING', 20.000000, NULL,
+        DATE_SUB(NOW(), INTERVAL 3 DAY), NULL, '待满足条件', 0);
+
+INSERT IGNORE INTO referral_rule (id, enabled, inviter_reward, invitee_reward, reward_condition,
+                                  valid_days, max_invites, link_domain, poster_enabled, remark, deleted)
+VALUES (1, 1, 20.000000, 10.000000, 'FIRST_PAY', 30, 50,
+        'https://lingxi.ai/invite', 1, '奖励在满足条件后自动发放，也可在推荐记录中手动补发或作废。', 0);
+
+-- ---------------------------------------------------------------------------
+-- 9. 邀请关系补提现字段与提现记录表
+-- ---------------------------------------------------------------------------
+SET @lingxi_ddl = (
+    SELECT IF(COUNT(*) = 0,
+        'ALTER TABLE referral_relation ADD COLUMN paid_amount DECIMAL(18, 6) NOT NULL DEFAULT 0 COMMENT ''被邀请人首充金额''',
+        'SELECT 1')
+    FROM information_schema.columns
+    WHERE table_schema = DATABASE()
+      AND table_name = 'referral_relation'
+      AND column_name = 'paid_amount'
+);
+PREPARE lingxi_upgrade_stmt FROM @lingxi_ddl;
+EXECUTE lingxi_upgrade_stmt;
+DEALLOCATE PREPARE lingxi_upgrade_stmt;
+
+SET @lingxi_ddl = (
+    SELECT IF(COUNT(*) = 0,
+        'ALTER TABLE referral_relation ADD COLUMN paid_out TINYINT NOT NULL DEFAULT 0 COMMENT ''邀请人奖励是否已提现：0 否 / 1 是''',
+        'SELECT 1')
+    FROM information_schema.columns
+    WHERE table_schema = DATABASE()
+      AND table_name = 'referral_relation'
+      AND column_name = 'paid_out'
+);
+PREPARE lingxi_upgrade_stmt FROM @lingxi_ddl;
+EXECUTE lingxi_upgrade_stmt;
+DEALLOCATE PREPARE lingxi_upgrade_stmt;
+
+CREATE TABLE IF NOT EXISTS referral_withdrawal (
+    id           BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    user_id      BIGINT         NOT NULL COMMENT '提现用户 ID',
+    amount       DECIMAL(18, 6) NOT NULL DEFAULT 0 COMMENT '提现积分',
+    biz_no       VARCHAR(64)    NOT NULL COMMENT '钱包流水幂等键：REFERRAL-WITHDRAW-<用户ID>-<批次>',
+    relation_ids VARCHAR(1000)  NOT NULL DEFAULT '' COMMENT '本次提现覆盖的邀请关系 ID，逗号分隔',
+    created_at   DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    deleted      TINYINT        NOT NULL DEFAULT 0 COMMENT '逻辑删除',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_referral_withdrawal_biz_no (biz_no),
+    KEY idx_referral_withdrawal_user (user_id, deleted, id)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT = '推荐奖励提现记录';
+
+-- 历史已发放奖励视为已提现，避免重复入账
+UPDATE referral_relation SET paid_out = 1 WHERE status = 'GRANTED' AND biz_no IS NOT NULL AND paid_out = 0;
