@@ -17,9 +17,9 @@
 
     <section class="stat-grid">
       <StatCard label="接入平台" :value="providers.length" icon="Connection" :hint="`${stats.enabled} 个已启用`" />
-      <StatCard label="今日调用" :value="formatNumber(stats.todayCalls)" icon="DataLine" hint="全部平台累计请求" />
-      <StatCard label="平均延迟" :value="stats.avgLatency" unit="ms" icon="Timer" hint="启用平台的加权响应" />
-      <StatCard label="降速中" :value="stats.throttled" icon="Warning" hint="已限制请求速率的平台" />
+      <StatCard label="今日调用" :value="formatNumber(stats.todayCalls)" icon="DataLine" hint="今日 00:00 起按渠道聚合" />
+      <StatCard label="平均延迟" :value="stats.avgLatency ?? '—'" :unit="stats.avgLatency == null ? '' : 'ms'" icon="Timer" hint="今日成功调用平均耗时" />
+      <StatCard label="降速中" :value="stats.throttled" icon="Warning" hint="档位为降速的平台，配置暂不参与限流" />
     </section>
 
     <section class="filters panel">
@@ -235,7 +235,7 @@ import StatCard from '@/components/StatCard.vue'
 import TablePager from '@/components/TablePager.vue'
 import { loadAdminProviders, providerSpeedTiers, saveAdminProviders } from '@/mock/admin'
 import { getAdminSession } from '@/utils/auth'
-import { createModelChannel, listModelChannels, updateModelChannel } from '@/api/modelChannel'
+import { createModelChannel, getModelChannelStats, listModelChannels, updateModelChannel } from '@/api/modelChannel'
 import { matchKeyword } from '@/utils/text'
 
 const router = useRouter()
@@ -287,9 +287,10 @@ function tierFromWeight(weight) {
   return 'turbo'
 }
 
-function mapChannel(item) {
+function mapChannel(item, stat) {
   const speedTier = tierFromWeight(item.weight)
   const tier = providerSpeedTiers.find(row => row.value === speedTier) || providerSpeedTiers[1]
+  const metric = stat || {}
   return {
     id: item.id,
     name: item.name,
@@ -298,17 +299,17 @@ function mapChannel(item) {
     color: '#3b82f6',
     enabled: item.enabled === 1,
     speedTier: tier.value,
-    rpm: tier.rpm,
-    concurrency: tier.concurrency,
-    latency: 0,
-    successRate: 100,
+    rpm: Number(item.rpm ?? 300),
+    concurrency: Number(item.concurrency ?? 20),
+    latency: metric.avgLatencyMs == null ? null : Number(metric.avgLatencyMs),
+    successRate: metric.successRate == null ? null : Number(metric.successRate),
     apiBase: item.baseUrl,
     apiKey: '',
     apiKeyPreview: item.apiKeyPreview || '',
     timeout: item.timeoutSeconds || 60,
-    retries: 2,
+    retries: Number(item.retries ?? 2),
     models: item.model ? [item.model] : [],
-    todayCalls: 0,
+    todayCalls: Number(metric.todayCalls || 0),
     updatedAt: item.updatedAt || '',
     backend: true
   }
@@ -319,9 +320,14 @@ async function loadProviders() {
     providers.value = loadAdminProviders()
     return
   }
-  const result = await listModelChannels({ page: 1, size: 100 })
+  const [result, statResult] = await Promise.all([
+    listModelChannels({ page: 1, size: 100 }),
+    getModelChannelStats().catch(() => [])
+  ])
   const list = Array.isArray(result?.list) ? result.list : []
-  providers.value = list.map(mapChannel)
+  const statRows = Array.isArray(statResult) ? statResult : []
+  const statsById = new Map(statRows.map(row => [Number(row.channelId), row]))
+  providers.value = list.map(item => mapChannel(item, statsById.get(Number(item.id))))
 }
 
 const filtered = computed(() => {
@@ -346,13 +352,15 @@ watch([keyword, status, speedTier], () => {
 
 const stats = computed(() => {
   const enabled = providers.value.filter(item => item.enabled)
-  const avgLatency = enabled.length
-    ? Math.round(enabled.reduce((sum, item) => sum + Number(item.latency || 0), 0) / enabled.length)
-    : 0
+  const latencies = enabled
+    .map(item => Number(item.latency))
+    .filter(value => Number.isFinite(value))
   return {
     enabled: enabled.length,
     todayCalls: providers.value.reduce((sum, item) => sum + Number(item.todayCalls || 0), 0),
-    avgLatency,
+    avgLatency: latencies.length
+      ? Math.round(latencies.reduce((sum, value) => sum + value, 0) / latencies.length)
+      : null,
     throttled: providers.value.filter(item => item.speedTier === 'slow').length
   }
 })
@@ -394,11 +402,16 @@ async function changeTier(row, tier) {
   if (row.speedTier === tier.value) return
   if (row.backend) {
     try {
-      await updateModelChannel(row.id, { weight: TIER_WEIGHTS[tier.value] || 100 })
+      await updateModelChannel(row.id, {
+        weight: TIER_WEIGHTS[tier.value] || 100,
+        rpm: tier.rpm,
+        concurrency: tier.concurrency,
+        retries: row.retries ?? 2
+      })
       row.speedTier = tier.value
       row.rpm = tier.rpm
       row.concurrency = tier.concurrency
-      ElMessage.success(`${row.name} 已${tier.label}，限流调整为 ${tier.rpm} RPM / ${tier.concurrency} 并发`)
+      ElMessage.success(`${row.name} 已${tier.label}，档位配置已更新`)
       await loadProviders()
     } catch (error) {
       // 请求封装已统一提示错误，这里不重复弹窗
@@ -410,7 +423,7 @@ async function changeTier(row, tier) {
   row.concurrency = tier.concurrency
   row.updatedAt = dayjs().format('YYYY-MM-DD HH:mm')
   saveAdminProviders(providers.value)
-  ElMessage.success(`${row.name} 已${tier.label}，限流调整为 ${tier.rpm} RPM / ${tier.concurrency} 并发`)
+  ElMessage.success(`${row.name} 已${tier.label}，档位配置已更新`)
 }
 
 function openConfig(row) {
@@ -459,6 +472,9 @@ async function saveConfig() {
       model,
       provider: activeProvider.value.vendor,
       weight: TIER_WEIGHTS[form.speedTier] || 100,
+      rpm: form.rpm,
+      concurrency: form.concurrency,
+      retries: form.retries,
       enabled: form.enabled ? 1 : 0,
       timeoutSeconds: form.timeout
     }

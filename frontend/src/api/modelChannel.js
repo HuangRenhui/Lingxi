@@ -5,6 +5,11 @@ export function listModelChannels(params = {}) {
   return request.get('/admin/model-channels', { params })
 }
 
+/** 管理端模型渠道今日运营指标。 */
+export function getModelChannelStats() {
+  return request.get('/admin/model-channels/stats')
+}
+
 export function getModelChannel(id) {
   return request.get(`/admin/model-channels/${id}`)
 }
