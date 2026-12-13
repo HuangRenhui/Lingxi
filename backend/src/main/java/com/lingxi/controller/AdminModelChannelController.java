@@ -40,6 +40,12 @@ public class AdminModelChannelController {
         return Result.success(modelChannelService.list(page, size, keyword, enabled));
     }
 
+    @GetMapping("/stats")
+    @Operation(summary = "模型渠道运营指标")
+    public Result<java.util.List<ModelChannelVO.Stats>> stats() {
+        return Result.success(modelChannelService.stats());
+    }
+
     @GetMapping("/{id}")
     @Operation(summary = "模型渠道详情")
     public Result<ModelChannelVO> get(@PathVariable Long id) {

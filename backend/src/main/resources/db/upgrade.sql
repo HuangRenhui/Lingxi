@@ -156,3 +156,58 @@ VALUES ('siteName', '灵犀', 'GENERAL', '站点名称', 'system', 0),
        ('defaultTimezone', 'Asia/Shanghai', 'REGISTRATION', '默认时区', 'system', 0),
        ('maxConcurrent', '3', 'RUNTIME', '单用户并发任务上限', 'system', 0),
        ('maintenance', 'false', 'RUNTIME', '维护模式', 'system', 0);
+
+-- ---------------------------------------------------------------------------
+-- 7. 模型渠道配置字段与用量渠道时间索引（已有列/索引时跳过）
+-- ---------------------------------------------------------------------------
+SET @lingxi_ddl = (
+    SELECT IF(COUNT(*) = 0,
+        'ALTER TABLE model_channel ADD COLUMN rpm INT NOT NULL DEFAULT 300 COMMENT ''每分钟请求数配置，一期仅保存与展示''',
+        'SELECT 1')
+    FROM information_schema.columns
+    WHERE table_schema = DATABASE()
+      AND table_name = 'model_channel'
+      AND column_name = 'rpm'
+);
+PREPARE lingxi_upgrade_stmt FROM @lingxi_ddl;
+EXECUTE lingxi_upgrade_stmt;
+DEALLOCATE PREPARE lingxi_upgrade_stmt;
+
+SET @lingxi_ddl = (
+    SELECT IF(COUNT(*) = 0,
+        'ALTER TABLE model_channel ADD COLUMN concurrency INT NOT NULL DEFAULT 20 COMMENT ''最大并发配置，一期仅保存与展示''',
+        'SELECT 1')
+    FROM information_schema.columns
+    WHERE table_schema = DATABASE()
+      AND table_name = 'model_channel'
+      AND column_name = 'concurrency'
+);
+PREPARE lingxi_upgrade_stmt FROM @lingxi_ddl;
+EXECUTE lingxi_upgrade_stmt;
+DEALLOCATE PREPARE lingxi_upgrade_stmt;
+
+SET @lingxi_ddl = (
+    SELECT IF(COUNT(*) = 0,
+        'ALTER TABLE model_channel ADD COLUMN retries INT NOT NULL DEFAULT 2 COMMENT ''失败重试配置，一期仅保存与展示''',
+        'SELECT 1')
+    FROM information_schema.columns
+    WHERE table_schema = DATABASE()
+      AND table_name = 'model_channel'
+      AND column_name = 'retries'
+);
+PREPARE lingxi_upgrade_stmt FROM @lingxi_ddl;
+EXECUTE lingxi_upgrade_stmt;
+DEALLOCATE PREPARE lingxi_upgrade_stmt;
+
+SET @lingxi_ddl = (
+    SELECT IF(COUNT(*) = 0,
+        'CREATE INDEX idx_usage_record_channel_time ON usage_record (channel_id, created_at)',
+        'SELECT 1')
+    FROM information_schema.statistics
+    WHERE table_schema = DATABASE()
+      AND table_name = 'usage_record'
+      AND index_name = 'idx_usage_record_channel_time'
+);
+PREPARE lingxi_upgrade_stmt FROM @lingxi_ddl;
+EXECUTE lingxi_upgrade_stmt;
+DEALLOCATE PREPARE lingxi_upgrade_stmt;

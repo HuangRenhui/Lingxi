@@ -40,6 +40,21 @@ public class ModelChannelUpdateRequest {
     @Schema(description = "路由权重")
     private Integer weight;
 
+    @Min(value = 10, message = "RPM 不能小于 10")
+    @Max(value = 10000, message = "RPM 不能大于 10000")
+    @Schema(description = "每分钟请求数配置，一期仅保存与展示")
+    private Integer rpm;
+
+    @Min(value = 1, message = "并发不能小于 1")
+    @Max(value = 500, message = "并发不能大于 500")
+    @Schema(description = "最大并发配置，一期仅保存与展示")
+    private Integer concurrency;
+
+    @Min(value = 0, message = "重试次数不能小于 0")
+    @Max(value = 5, message = "重试次数不能大于 5")
+    @Schema(description = "失败重试配置，一期仅保存与展示")
+    private Integer retries;
+
     @Pattern(regexp = "HEALTHY|UNHEALTHY", message = "健康状态仅支持 HEALTHY / UNHEALTHY")
     @Schema(description = "健康状态")
     private String healthStatus;

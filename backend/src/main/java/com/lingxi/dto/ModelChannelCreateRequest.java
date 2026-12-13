@@ -46,6 +46,21 @@ public class ModelChannelCreateRequest {
     @Schema(description = "路由权重", example = "100")
     private Integer weight;
 
+    @Min(value = 10, message = "RPM 不能小于 10")
+    @Max(value = 10000, message = "RPM 不能大于 10000")
+    @Schema(description = "每分钟请求数配置，一期仅保存与展示", example = "300")
+    private Integer rpm;
+
+    @Min(value = 1, message = "并发不能小于 1")
+    @Max(value = 500, message = "并发不能大于 500")
+    @Schema(description = "最大并发配置，一期仅保存与展示", example = "20")
+    private Integer concurrency;
+
+    @Min(value = 0, message = "重试次数不能小于 0")
+    @Max(value = 5, message = "重试次数不能大于 5")
+    @Schema(description = "失败重试配置，一期仅保存与展示", example = "2")
+    private Integer retries;
+
     @Min(value = 5, message = "超时不能小于 5 秒")
     @Max(value = 300, message = "超时不能大于 300 秒")
     @Schema(description = "上游调用超时（秒）", example = "60")

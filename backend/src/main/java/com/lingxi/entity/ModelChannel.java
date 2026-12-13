@@ -42,6 +42,15 @@ public class ModelChannel {
     /** 路由权重 */
     private Integer weight;
 
+    /** 每分钟请求数配置，一期仅保存与展示，不参与运行时限流 */
+    private Integer rpm;
+
+    /** 最大并发配置，一期仅保存与展示，不参与运行时限流 */
+    private Integer concurrency;
+
+    /** 失败重试配置，一期仅保存与展示，不参与运行时调用 */
+    private Integer retries;
+
     /** 健康状态：HEALTHY / UNHEALTHY */
     private String healthStatus;
 

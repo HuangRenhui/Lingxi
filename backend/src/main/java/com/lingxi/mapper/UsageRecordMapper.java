@@ -125,4 +125,18 @@ public interface UsageRecordMapper extends BaseMapper<UsageRecord> {
                                                  @Param("endExclusive") LocalDateTime endExclusive,
                                                  @Param("keywordLike") String keywordLike,
                                                  @Param("userIds") List<Long> userIds);
+
+    /**
+     * 按渠道聚合今日运营指标，供管理端平台接入页展示。
+     *
+     * <p>成功口径为状态码 200-299；平均延迟只取成功调用，无成功调用时为 null。</p>
+     */
+    @Select("SELECT channel_id AS channelId, "
+            + "COUNT(*) AS todayCalls, "
+            + "COALESCE(SUM(CASE WHEN status_code BETWEEN 200 AND 299 THEN 1 ELSE 0 END), 0) AS successCalls, "
+            + "AVG(CASE WHEN status_code BETWEEN 200 AND 299 THEN duration_ms END) AS avgLatencyMs "
+            + "FROM usage_record "
+            + "WHERE deleted = 0 AND channel_id IS NOT NULL AND created_at >= #{dayStart} "
+            + "GROUP BY channel_id")
+    List<Map<String, Object>> selectChannelStats(@Param("dayStart") LocalDateTime dayStart);
 }

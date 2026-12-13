@@ -24,6 +24,9 @@ public interface ModelChannelService {
 
     void delete(Long id);
 
+    /** 管理端渠道运营指标：今日调用数、成功调用平均延迟与成功率。 */
+    List<ModelChannelVO.Stats> stats();
+
     /** 用户端可见的可用模型列表。 */
     List<ModelOptionVO> listAvailableModels();
 
