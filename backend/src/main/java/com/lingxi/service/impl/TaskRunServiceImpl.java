@@ -8,12 +8,15 @@ import com.lingxi.common.ResultCode;
 import com.lingxi.entity.AiTask;
 import com.lingxi.entity.AiTaskRun;
 import com.lingxi.entity.AiTaskRunStep;
+import com.lingxi.entity.SysUser;
 import com.lingxi.mapper.AiTaskMapper;
 import com.lingxi.mapper.AiTaskRunMapper;
 import com.lingxi.mapper.AiTaskRunStepMapper;
+import com.lingxi.mapper.SysUserMapper;
 import com.lingxi.schedule.PromptRenderer;
 import com.lingxi.security.SecurityUtils;
 import com.lingxi.service.TaskRunService;
+import com.lingxi.vo.AdminTaskRunVO;
 import com.lingxi.vo.PageResult;
 import com.lingxi.vo.TaskRunStepVO;
 import com.lingxi.vo.TaskRunVO;
@@ -43,7 +46,53 @@ public class TaskRunServiceImpl implements TaskRunService {
     private final AiTaskRunMapper aiTaskRunMapper;
     private final AiTaskRunStepMapper aiTaskRunStepMapper;
     private final AiTaskMapper aiTaskMapper;
+    private final SysUserMapper sysUserMapper;
     private final PromptRenderer promptRenderer;
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResult<AdminTaskRunVO> listQueue(int page, int size, String status) {
+        requireAdmin();
+        long current = Math.max(1, page);
+        long pageSize = Math.min(Math.max(1, size), MAX_PAGE_SIZE);
+        String statusFilter = normalize(status);
+        if (statusFilter != null && !isAllowed(statusFilter,
+                "PENDING", "RUNNING", "SUCCESS", "FAILED", "ROUND_LIMIT", "CANCELLED")) {
+            throw new BusinessException(ResultCode.PARAM_ERROR);
+        }
+        Page<AiTaskRun> result = aiTaskRunMapper.selectPage(new Page<>(current, pageSize),
+                new LambdaQueryWrapper<AiTaskRun>()
+                        .eq(statusFilter != null, AiTaskRun::getStatus, statusFilter)
+                        .orderByDesc(AiTaskRun::getId));
+        List<AiTaskRun> runs = result.getRecords();
+        Map<Long, AiTask> tasks = loadTasks(runs);
+        Map<Long, String> userNames = loadUserNames(runs);
+        List<AdminTaskRunVO> records = runs.stream()
+                .map(run -> toQueueVO(run, tasks, userNames))
+                .collect(Collectors.toList());
+        return PageResult.of(records, result.getTotal(), current, pageSize);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void cancelByAdmin(Long id) {
+        requireAdmin();
+        AiTaskRun run = id == null ? null : aiTaskRunMapper.selectById(id);
+        if (run == null) {
+            throw new BusinessException(ResultCode.TASK_NOT_FOUND);
+        }
+        if (!"PENDING".equals(run.getStatus()) && !"RUNNING".equals(run.getStatus())) {
+            throw new BusinessException(ResultCode.TASK_STATUS_INVALID);
+        }
+        int affected = aiTaskRunMapper.update(null, new LambdaUpdateWrapper<AiTaskRun>()
+                .eq(AiTaskRun::getId, id)
+                .in(AiTaskRun::getStatus, "PENDING", "RUNNING")
+                .set(AiTaskRun::getStatus, "CANCELLED")
+                .set(AiTaskRun::getFinishedAt, LocalDateTime.now()));
+        if (affected != 1) {
+            throw new BusinessException(ResultCode.TASK_STATUS_INVALID);
+        }
+    }
 
     @Override
     public PageResult<TaskRunVO> listMine(int page, int size, String status, String triggerType) {
@@ -271,6 +320,64 @@ public class TaskRunServiceImpl implements TaskRunService {
             throw new BusinessException(ResultCode.TASK_NOT_OWNED);
         }
         return task;
+    }
+
+    private Map<Long, AiTask> loadTasks(List<AiTaskRun> runs) {
+        Set<Long> ids = runs.stream().map(AiTaskRun::getTaskId)
+                .filter(id -> id != null).collect(Collectors.toSet());
+        if (ids.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<Long, AiTask> tasks = new HashMap<>();
+        for (AiTask task : aiTaskMapper.selectBatchIds(ids)) {
+            tasks.put(task.getId(), task);
+        }
+        return tasks;
+    }
+
+    private Map<Long, String> loadUserNames(List<AiTaskRun> runs) {
+        Set<Long> ids = runs.stream().map(AiTaskRun::getUserId)
+                .filter(id -> id != null).collect(Collectors.toSet());
+        if (ids.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<Long, String> names = new HashMap<>();
+        for (SysUser user : sysUserMapper.selectBatchIds(ids)) {
+            names.put(user.getId(), StringUtils.hasText(user.getNickname()) ? user.getNickname() : user.getUsername());
+        }
+        return names;
+    }
+
+    private AdminTaskRunVO toQueueVO(AiTaskRun run, Map<Long, AiTask> tasks, Map<Long, String> userNames) {
+        AdminTaskRunVO vo = new AdminTaskRunVO();
+        vo.setId(run.getId());
+        AiTask task = tasks.get(run.getTaskId());
+        vo.setName(task == null ? "任务 #" + run.getTaskId()
+                : (StringUtils.hasText(task.getName()) ? task.getName() : "任务 #" + run.getTaskId()));
+        vo.setUser(userNames.getOrDefault(run.getUserId(), "用户 #" + run.getUserId()));
+        int maxRounds = task == null || task.getMaxRounds() == null ? 0 : task.getMaxRounds();
+        vo.setRound((run.getRounds() == null ? 0 : run.getRounds()) + " / " + maxRounds);
+        vo.setStatus(run.getStatus());
+        vo.setStartedAt(run.getStartedAt());
+        vo.setDuration(durationOf(run));
+        vo.setLocation("LOCAL_RUNNER".equals(run.getChannel()) ? "本机" : "云端");
+        return vo;
+    }
+
+    private String durationOf(AiTaskRun run) {
+        if (run.getStartedAt() == null) {
+            return "—";
+        }
+        java.time.Duration duration = java.time.Duration.between(
+                run.getStartedAt(), run.getFinishedAt() == null ? LocalDateTime.now() : run.getFinishedAt());
+        long seconds = Math.max(0, duration.getSeconds());
+        return (seconds / 60) + "m " + String.format(java.util.Locale.ROOT, "%02ds", seconds % 60);
+    }
+
+    private void requireAdmin() {
+        if (!"ADMIN".equals(SecurityUtils.getLoginUser().getRole())) {
+            throw new BusinessException(ResultCode.ADMIN_REQUIRED);
+        }
     }
 
     private TaskRunVO toVO(AiTaskRun run, String taskName) {

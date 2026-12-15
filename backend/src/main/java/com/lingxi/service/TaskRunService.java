@@ -2,6 +2,7 @@ package com.lingxi.service;
 
 import com.lingxi.entity.AiTask;
 import com.lingxi.entity.AiTaskRun;
+import com.lingxi.vo.AdminTaskRunVO;
 import com.lingxi.vo.PageResult;
 import com.lingxi.vo.TaskRunStepVO;
 import com.lingxi.vo.TaskRunVO;
@@ -16,6 +17,12 @@ public interface TaskRunService {
 
     /** 当前用户的运行记录分页列表。 */
     PageResult<TaskRunVO> listMine(int page, int size, String status, String triggerType);
+
+    /** 管理端全量运行队列分页列表。 */
+    PageResult<AdminTaskRunVO> listQueue(int page, int size, String status);
+
+    /** 管理端终止 PENDING / RUNNING 运行记录。 */
+    void cancelByAdmin(Long id);
 
     /** 当前用户的单条运行记录。 */
     TaskRunVO get(Long id);

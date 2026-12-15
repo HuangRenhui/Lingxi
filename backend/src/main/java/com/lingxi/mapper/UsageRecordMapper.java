@@ -139,4 +139,33 @@ public interface UsageRecordMapper extends BaseMapper<UsageRecord> {
             + "WHERE deleted = 0 AND channel_id IS NOT NULL AND created_at >= #{dayStart} "
             + "GROUP BY channel_id")
     List<Map<String, Object>> selectChannelStats(@Param("dayStart") LocalDateTime dayStart);
+
+    /**
+     * 近 1 小时调用汇总，供管理端实时监控展示延迟与错误率。
+     */
+    @Select("SELECT COUNT(*) AS total_requests, "
+            + "COALESCE(SUM(CASE WHEN status_code BETWEEN 200 AND 299 THEN 1 ELSE 0 END), 0) AS success_requests, "
+            + "COALESCE(AVG(CASE WHEN status_code BETWEEN 200 AND 299 THEN duration_ms END), 0) AS avg_duration_ms "
+            + "FROM usage_record "
+            + "WHERE deleted = 0 AND created_at >= #{start}")
+    Map<String, Object> selectRecentSummary(@Param("start") LocalDateTime start);
+
+    /**
+     * 近 5 分钟有调用记录的去重账号数。
+     */
+    @Select("SELECT COUNT(DISTINCT user_id) FROM usage_record "
+            + "WHERE deleted = 0 AND user_id IS NOT NULL AND created_at >= #{start}")
+    long countRecentUsers(@Param("start") LocalDateTime start);
+
+    /**
+     * 近 24 小时按小时聚合调用趋势；无数据的小时由服务层补零。
+     */
+    @Select("SELECT DATE_FORMAT(created_at, '%H:00') AS period, "
+            + "COUNT(*) AS requests, "
+            + "COALESCE(SUM(CASE WHEN status_code BETWEEN 200 AND 299 THEN charge_credits ELSE 0 END), 0) AS credits "
+            + "FROM usage_record "
+            + "WHERE deleted = 0 AND created_at >= #{start} AND created_at < #{endExclusive} "
+            + "GROUP BY period")
+    List<Map<String, Object>> selectHourlyTrend(@Param("start") LocalDateTime start,
+                                                @Param("endExclusive") LocalDateTime endExclusive);
 }
