@@ -8,10 +8,10 @@
     </PageHeader>
 
     <section class="stat-grid">
-      <StatCard label="在线用户" :value="stats.online" icon="User" hint="近 5 分钟有请求的账号" />
-      <StatCard label="队列积压" :value="queue.length" icon="Timer" :hint="`其中运行中 ${stats.running} 个`" />
-      <StatCard label="平均延迟" :value="stats.latency" unit="ms" icon="Odometer" hint="近 1 小时全部渠道" />
-      <StatCard label="错误率" :value="stats.errorRate" unit="%" icon="Warning" hint="含上游超时与限流" />
+      <StatCard label="在线用户" :value="overview.onlineUsers" icon="User" hint="近 5 分钟有请求的账号" />
+      <StatCard label="队列积压" :value="overview.queueBacklog" icon="Timer" :hint="`其中运行中 ${overview.running} 个`" />
+      <StatCard label="平均延迟" :value="overview.avgLatencyMs" unit="ms" icon="Odometer" hint="近 1 小时全部渠道" />
+      <StatCard label="错误率" :value="overview.errorRate" unit="%" icon="Warning" hint="含上游超时与限流" />
     </section>
 
     <section class="monitor-grid">
@@ -23,7 +23,7 @@
           </div>
           <span class="muted">最后刷新 {{ lastRefresh }}</span>
         </div>
-        <UsageTrend :points="hourlyPoints" />
+        <UsageTrend :points="overview.hourlyPoints" />
       </article>
 
       <article class="panel panel-block">
@@ -54,7 +54,7 @@
         <h3>任务队列</h3>
         <span>运行中的任务可在详情中终止</span>
       </div>
-      <el-table :data="pagedQueue" size="small">
+      <el-table :data="queue" size="small" v-loading="refreshing">
         <el-table-column label="任务" min-width="180">
           <template #default="{ row }">
             <div class="task-cell">
@@ -91,43 +91,44 @@
           <div class="table-empty">队列空闲</div>
         </template>
       </el-table>
-      <TablePager v-model:page="page" :total="queue.length" />
+      <TablePager v-model:page="page" :total="queueTotal" :page-size="pageSize" />
     </section>
   </div>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import UsageTrend from '@/components/UsageTrend.vue'
 import TablePager from '@/components/TablePager.vue'
-import { channelHealth, hourlyPoints, loadMonitorQueue, saveMonitorQueue } from '@/mock/admin-extra'
 import { classOf } from '@/utils/text'
+import {
+  cancelAdminTaskRun,
+  getMonitorOverview,
+  listAdminTaskRuns,
+  listMonitorChannels
+} from '@/api/adminMonitor'
 
-const queue = ref(loadMonitorQueue())
+const overview = ref({
+  onlineUsers: 0,
+  queueBacklog: 0,
+  running: 0,
+  avgLatencyMs: 0,
+  errorRate: 0,
+  hourlyPoints: []
+})
+const channelHealth = ref([])
+const queue = ref([])
+const queueTotal = ref(0)
 const refreshing = ref(false)
 const lastRefresh = ref(dayjs().format('HH:mm:ss'))
 const page = ref(1)
 const pageSize = 10
 let timer = null
 let refreshTimer = null
-
-const pagedQueue = computed(() =>
-  queue.value.slice((page.value - 1) * pageSize, page.value * pageSize)
-)
-
-const stats = computed(() => {
-  const running = queue.value.filter(item => item.status === 'RUNNING').length
-  return {
-    online: 42 + (queue.value.length % 5),
-    running,
-    latency: 1180,
-    errorRate: '1.8'
-  }
-})
 
 function statusOf(status) {
   return {
@@ -138,17 +139,30 @@ function statusOf(status) {
   }[status] || { label: status, type: 'info' }
 }
 
-function refresh() {
+async function loadData(showSuccess = false) {
   if (refreshing.value) return
   refreshing.value = true
-  refreshTimer = window.setTimeout(() => {
-    refreshTimer = null
-    // 重新读取持久化的队列，而不是只更新时间戳造成「假刷新」
-    queue.value = loadMonitorQueue()
+  try {
+    const [summary, channels, runs] = await Promise.all([
+      getMonitorOverview(),
+      listMonitorChannels(),
+      listAdminTaskRuns({ page: page.value, size: pageSize })
+    ])
+    overview.value = summary
+    channelHealth.value = channels
+    queue.value = runs.list
+    queueTotal.value = runs.total
     lastRefresh.value = dayjs().format('HH:mm:ss')
+    if (showSuccess) ElMessage.success('已刷新监控数据')
+  } catch (error) {
+    // 错误提示由请求拦截器统一处理
+  } finally {
     refreshing.value = false
-    ElMessage.success('已刷新监控数据')
-  }, 500)
+  }
+}
+
+function refresh() {
+  loadData(true)
 }
 
 async function terminate(row) {
@@ -160,21 +174,20 @@ async function terminate(row) {
   } catch (error) {
     return
   }
-  queue.value = queue.value.filter(item => item.id !== row.id)
-  saveMonitorQueue(queue.value)
-  ElMessage.success('任务已终止')
+  try {
+    await cancelAdminTaskRun(row.id)
+    ElMessage.success('任务已终止')
+    await loadData()
+  } catch (error) {
+    // 错误提示由请求拦截器统一处理
+  }
 }
 
 onMounted(() => {
+  loadData()
   timer = window.setInterval(() => {
-    // 定时刷新同样重新读取队列，与手动刷新保持一致，避免只更新时间戳的「假刷新」
-    // 轮询回调里的异常不会冒泡到组件，必须自行兜住，否则一次读取失败就静默中断
-    try {
-      queue.value = loadMonitorQueue()
-      lastRefresh.value = dayjs().format('HH:mm:ss')
-    } catch (error) {
-      ElMessage.warning('监控数据刷新失败，将在下次轮询重试')
-    }
+    // 轮询回调里的异常不会冒泡到组件，loadData 已自行兜住
+    loadData()
   }, 30000)
 })
 

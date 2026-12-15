@@ -261,6 +261,8 @@ const BACKEND_PATH_PATTERNS = [
   /^\/models(\/|$)/,
   /^\/auth\/(register|email-code)(\/|$)/,
   /^\/referrals(\/|$)/,
+  /^\/admin\/monitor(\/|$)/,
+  /^\/admin\/task-runs(\/|$)/,
   /^\/chat(\/|$)/
 ]
 
