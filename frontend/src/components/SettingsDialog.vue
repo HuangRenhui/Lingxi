@@ -103,7 +103,7 @@ import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { writeJson } from '@/utils/storage'
 import logo from '@/assets/logo.svg'
-import { loadModelCatalog } from '@/mock/model-catalog'
+import { catalogModels } from '@/utils/model-catalog'
 
 defineProps({
   modelValue: {
@@ -124,8 +124,10 @@ const navItems = [
 
 // 默认模型候选来自后台「模型管理」中已上架的对话模型
 const models = computed(() => {
-  const list = loadModelCatalog()
-    .filter(item => item.enabled && item.category === 'chat')
+  // catalogModels 已按 appKey 过滤上架项；默认模型候选覆盖所有对话应用
+  const list = ['chatgpt', 'claude', 'gemini', 'deepseek', 'kimi', 'qwen', 'grok', 'doubao']
+    .flatMap(appKey => catalogModels(appKey))
+    .filter(item => item.category === 'chat')
     .sort((a, b) => a.sort - b.sort)
     .map(item => item.name)
   return list.length

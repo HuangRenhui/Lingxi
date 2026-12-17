@@ -8,6 +8,7 @@ import App from './App.vue'
 import router from './router'
 import store from './store'
 import { registerIcons } from './plugins/icons'
+import { loadBackendCatalog } from './utils/model-catalog'
 import './styles/index.scss'
 
 async function bootstrap() {
@@ -26,6 +27,9 @@ async function bootstrap() {
   app.use(store)
   app.use(router)
   app.mount('#app')
+  // 模型目录由后端下发的上架项决定；异步拉取不阻塞首屏，
+  // 失败时 utils/model-catalog 自动回退本地演示目录。
+  loadBackendCatalog()
 }
 
 // 入口兜底：mock chunk 加载失败（chunk 404 / CSP / 弱网）会让 createApp 永不执行，

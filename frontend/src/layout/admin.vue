@@ -82,7 +82,7 @@ const router = useRouter()
 const adminSession = getAdminSession() || {}
 // 套餐/优惠券/计费规则/敏感词库/系统设置等页面已接后端接口，其余管理页仍为演示数据
 const realDataPage = computed(() =>
-  ['AdminPlans', 'AdminCoupons', 'AdminBillingRules', 'AdminModeration', 'AdminSettings', 'AdminMonitor'].includes(String(route.name))
+  ['AdminPlans', 'AdminCoupons', 'AdminBillingRules', 'AdminModeration', 'AdminSettings', 'AdminMonitor', 'AdminModels'].includes(String(route.name))
 )
 
 const navGroups = [

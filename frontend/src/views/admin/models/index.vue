@@ -99,7 +99,7 @@
           </el-table-column>
           <el-table-column label="上架" width="80">
             <template #default="{ row }">
-              <el-switch v-model="row.enabled" @change="persist" />
+              <el-switch v-model="row.enabled" @change="persist(row)" />
             </template>
           </el-table-column>
           <el-table-column label="操作" width="80" fixed="right">
@@ -303,22 +303,24 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import dayjs from 'dayjs'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import TabStrip from '@/components/TabStrip.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import { chatApps, modelOptionsOf, tools } from '@/config/tools'
 import { loadAdminProviders, loadModelStatus, saveModelStatus } from '@/mock/admin'
+import { iconChoices, modelCategories } from '@/mock/model-catalog'
 import {
-  iconChoices,
-  loadModelCatalog,
-  modelCategories,
-  saveModelCatalog
-} from '@/mock/model-catalog'
+  createAdminModelCatalog,
+  getAdminModelCatalogStats,
+  listAdminModelCatalogs,
+  updateAdminModelCatalog,
+  updateAdminModelCatalogEnabled
+} from '@/api/adminModelCatalog'
+import { loadBackendCatalog } from '@/utils/model-catalog'
 
 const router = useRouter()
 const categoryLabel = { chat: '对话', image: '图片', video: '视频', music: '音乐' }
@@ -329,7 +331,9 @@ const tabs = [
 ]
 
 const tab = ref('models')
-const catalog = ref(loadModelCatalog())
+const catalog = ref([])
+const catalogStats = ref({ total: 0, enabled: 0, recommended: 0, providers: 0 })
+const loading = ref(false)
 const providers = loadAdminProviders()
 const providerNames = providers.map(item => item.name)
 
@@ -386,9 +390,9 @@ const categories = [
 const statusMap = ref(loadModelStatus())
 
 const stats = computed(() => ({
-  enabled: catalog.value.filter(item => item.enabled).length,
-  recommended: catalog.value.filter(item => item.recommended && item.enabled).length,
-  providers: providers.length
+  enabled: catalogStats.value.enabled,
+  recommended: catalogStats.value.recommended,
+  providers: catalogStats.value.providers || providers.length
 }))
 
 const filteredModels = computed(() => {
@@ -404,6 +408,31 @@ const filteredModels = computed(() => {
     })
     .sort((a, b) => a.sort - b.sort)
 })
+
+// 后端 modelKey → 前端 key，保持模板与表单字段不变
+function fromVO(row) {
+  return { ...row, key: row.modelKey }
+}
+
+async function loadData() {
+  loading.value = true
+  try {
+    const [list, summary] = await Promise.all([
+      listAdminModelCatalogs({ page: 1, size: 100 }),
+      getAdminModelCatalogStats()
+    ])
+    catalog.value = (list.list || []).map(fromVO)
+    catalogStats.value = summary
+    // 同步刷新用户端缓存，使后台上下架立即反映到创作页
+    await loadBackendCatalog()
+  } catch (error) {
+    // 错误提示由请求拦截器统一处理
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(loadData)
 
 const filteredApps = computed(() => {
   const text = appKeyword.value.trim().toLowerCase()
@@ -447,9 +476,14 @@ function effective(row, digits = 4) {
   return (Number(row.price) * Number(row.multiplier)).toFixed(digits)
 }
 
-function persist() {
-  saveModelCatalog(catalog.value)
-  ElMessage.success('已更新')
+async function persist(row) {
+  try {
+    await updateAdminModelCatalogEnabled(row.id, Boolean(row.enabled))
+    await loadData()
+    ElMessage.success('已更新')
+  } catch (error) {
+    await loadData()
+  }
 }
 
 function resetFilters() {
@@ -492,18 +526,10 @@ async function saveModel() {
   const valid = await formRef.value.validate().catch(() => false)
   if (!valid) return
 
-  const duplicated = catalog.value.some(
-    item => item.key === form.key && item.id !== editingId.value
-  )
-  if (duplicated) {
-    ElMessage.error('模型标识已存在，请更换')
-    return
-  }
-
   const payload = {
     appKey: form.appKey,
     name: form.name.trim(),
-    key: form.key.trim(),
+    modelKey: form.key.trim(),
     vendor: form.vendor.trim(),
     provider: form.provider,
     category: form.category,
@@ -517,24 +543,22 @@ async function saveModel() {
     sort: form.sort,
     description: form.description.trim(),
     recommended: form.recommended,
-    enabled: form.enabled,
-    updatedAt: dayjs().format('YYYY-MM-DD HH:mm')
+    enabled: form.enabled
   }
 
-  if (editingId.value) {
-    const target = catalog.value.find(item => item.id === editingId.value)
-    if (target) Object.assign(target, payload)
-    ElMessage.success('模型已更新')
-  } else {
-    catalog.value = [
-      { id: `mc-${Date.now()}`, ...payload },
-      ...catalog.value
-    ]
-    ElMessage.success('模型已创建')
+  try {
+    if (editingId.value) {
+      await updateAdminModelCatalog(editingId.value, payload)
+      ElMessage.success('模型已更新')
+    } else {
+      await createAdminModelCatalog(payload)
+      ElMessage.success('模型已创建')
+    }
+    await loadData()
+    drawerVisible.value = false
+  } catch (error) {
+    // 错误提示由请求拦截器统一处理（含标识重复 4103）
   }
-
-  saveModelCatalog(catalog.value)
-  drawerVisible.value = false
 }
 
 function isEnabled(key) {
