@@ -329,3 +329,73 @@ CREATE TABLE IF NOT EXISTS referral_withdrawal (
 
 -- 历史已发放奖励视为已提现，避免重复入账
 UPDATE referral_relation SET paid_out = 1 WHERE status = 'GRANTED' AND biz_no IS NOT NULL AND paid_out = 0;
+
+-- ---------------------------------------------------------------------------
+-- 10. 新增模型目录表（已有库补默认数据）
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS model_catalog (
+    id            BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    model_key     VARCHAR(64)    NOT NULL COMMENT '模型标识（slug）',
+    name          VARCHAR(64)    NOT NULL COMMENT '展示名称',
+    app_key       VARCHAR(48)    NOT NULL COMMENT '应用/图标 key',
+    vendor        VARCHAR(48)    NOT NULL DEFAULT '' COMMENT '厂商',
+    provider      VARCHAR(64)    NOT NULL DEFAULT '' COMMENT '上游平台名',
+    category      VARCHAR(16)    NOT NULL DEFAULT 'chat' COMMENT 'chat/image/video/music',
+    capabilities  VARCHAR(255)   NOT NULL DEFAULT '' COMMENT '能力标签，逗号分隔',
+    unit          VARCHAR(24)    NOT NULL DEFAULT '' COMMENT '计费单位',
+    price         DECIMAL(18, 6) NOT NULL DEFAULT 0 COMMENT '单价',
+    multiplier    DECIMAL(8, 2)  NOT NULL DEFAULT 1 COMMENT '倍率',
+    context       VARCHAR(24)    NOT NULL DEFAULT '—' COMMENT '上下文长度',
+    default_temp  DECIMAL(3, 1)  NOT NULL DEFAULT 0.7 COMMENT '默认温度',
+    max_output    INT            NOT NULL DEFAULT 8192 COMMENT '最大输出',
+    sort          INT            NOT NULL DEFAULT 0 COMMENT '排序',
+    description   VARCHAR(255)   NOT NULL DEFAULT '' COMMENT '说明',
+    recommended   TINYINT        NOT NULL DEFAULT 0 COMMENT '推荐位',
+    enabled       TINYINT        NOT NULL DEFAULT 1 COMMENT '是否上架',
+    created_at    DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at    DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    deleted       TINYINT        NOT NULL DEFAULT 0 COMMENT '逻辑删除',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_model_catalog_key (model_key, deleted),
+    KEY idx_model_catalog_app (app_key, enabled, deleted, sort)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT = '模型目录（卖什么模型）';
+
+INSERT IGNORE INTO model_catalog (model_key, name, app_key, vendor, provider, category, capabilities,
+                                  unit, price, multiplier, context, default_temp, max_output, sort,
+                                  description, recommended, enabled, deleted)
+VALUES ('gpt-6-astra', 'GPT-6 Astra', 'chatgpt', 'OpenAI', 'OpenAI', 'chat', '推理,长上下文,视觉',
+        '1K tokens', 0.020000, 1.00, '200K', 0.7, 8192, 1, '复杂项目深度推理，适合长文档与多步骤任务。', 1, 1, 0),
+       ('gpt-6-luna', 'GPT-6 Luna', 'chatgpt', 'OpenAI', 'OpenAI', 'chat', '快速,通用',
+        '1K tokens', 0.004000, 1.00, '128K', 0.7, 8192, 2, '快速对话与日常编程，成本低。', 0, 1, 0),
+       ('claude-opus-5', 'Claude Opus 5.5', 'claude', 'Anthropic', 'Anthropic', 'chat', '推理,代码,长上下文',
+        '1K tokens', 0.030000, 1.20, '200K', 0.7, 8192, 3, '长程智能体与复杂代码任务表现稳定。', 1, 1, 0),
+       ('gemini-3-pro', 'Gemini 3.1 Pro', 'gemini', 'Google', 'Google', 'chat', '视觉,长上下文,多模态',
+        '1K tokens', 0.012000, 1.00, '1M', 0.7, 8192, 4, '超长上下文与多模态理解。', 0, 1, 0),
+       ('deepseek-v4-pro', 'DeepSeek V4 Pro', 'deepseek', 'DeepSeek', 'DeepSeek', 'chat', '推理,中文,低成本',
+        '1K tokens', 0.002000, 1.00, '128K', 0.7, 8192, 5, '中文理解与数学推理，性价比高。', 1, 1, 0),
+       ('kimi-k3', 'Kimi K3', 'kimi', 'Moonshot', 'Moonshot', 'chat', '长上下文,中文,文档',
+        '1K tokens', 0.003000, 1.00, '256K', 0.7, 8192, 6, '长文档解析与资料整理。', 0, 1, 0),
+       ('qwen-4-max', 'Qwen 4 Max', 'qwen', '阿里云', '阿里云百炼', 'chat', '中文,工具调用',
+        '1K tokens', 0.004000, 1.00, '128K', 0.7, 8192, 7, '中文场景与函数调用。', 0, 1, 0),
+       ('grok-4', 'Grok 4', 'grok', 'xAI', 'OpenAI', 'chat', '推理,实时信息',
+        '1K tokens', 0.010000, 1.00, '128K', 0.7, 8192, 8, '结合实时信息的推理与问答。', 0, 0, 0),
+       ('nano-banana', 'nano-banana', 'nanobanana', 'Google', 'Google', 'image', '图像生成,文字渲染,参考图',
+        '张', 0.140000, 1.00, '—', 0.7, 8192, 9, '文字排版准确，适合海报与商品图。', 1, 1, 0),
+       ('seedream-5', 'doubao-seedream-5.0-lite', 'seedream', '字节跳动', '火山引擎', 'image', '图像生成,中文提示词',
+        '张', 0.370000, 1.00, '—', 0.7, 8192, 10, '中文提示词理解好，出图稳定。', 0, 1, 0),
+       ('flux-1-1-pro', 'Flux 1.1 Pro', 'flux', 'Black Forest Labs', '硅基流动', 'image', '图像生成,写实',
+        '张', 0.080000, 1.00, '—', 0.7, 8192, 11, '写实风格与摄影质感。', 0, 1, 0),
+       ('midjourney-v7', 'Midjourney v7', 'midjourney', 'Midjourney', 'Midjourney', 'image', '图像生成,风格化',
+        '张', 0.220000, 1.00, '—', 0.7, 8192, 12, '强风格化插画与概念图。', 0, 0, 0),
+       ('seedance-2', 'doubao-seedance-2.0', 'seedance', '字节跳动', '火山引擎', 'video', '文生视频,图生视频',
+        '5s', 8.400000, 1.00, '—', 0.7, 8192, 13, '画面稳定的短视频生成。', 1, 1, 0),
+       ('kling-2-5', 'Kling v2.5-Turbo', 'kling', '快手', '火山引擎', 'video', '文生视频,运动控制',
+        '5s', 2.100000, 1.00, '—', 0.7, 8192, 14, '运动幅度大，出片快。', 0, 1, 0),
+       ('sora-2', 'Sora 2', 'sora', 'OpenAI', 'OpenAI', 'video', '文生视频,长镜头',
+        '10s', 4.200000, 1.00, '—', 0.7, 8192, 15, '长镜头与物理一致性更好。', 0, 0, 0),
+       ('suno-v6', 'Suno v6', 'suno', 'Suno', 'Suno', 'music', '音乐生成,人声',
+        '首', 0.560000, 1.00, '—', 0.7, 8192, 16, '从提示词生成完整歌曲与人声。', 1, 1, 0),
+       ('producer-2', 'FUZZ-2.0 Pro', 'producer', 'Producer', 'Suno', 'music', '编曲,分轨',
+        '首', 0.580000, 1.00, '—', 0.7, 8192, 17, '编曲与分轨导出。', 0, 1, 0);

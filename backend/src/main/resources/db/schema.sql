@@ -622,3 +622,32 @@ CREATE TABLE IF NOT EXISTS referral_withdrawal (
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
   COLLATE = utf8mb4_general_ci COMMENT = '推荐奖励提现记录';
+
+CREATE TABLE IF NOT EXISTS model_catalog (
+    id            BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
+    model_key     VARCHAR(64)    NOT NULL COMMENT '模型标识（slug）',
+    name          VARCHAR(64)    NOT NULL COMMENT '展示名称',
+    app_key       VARCHAR(48)    NOT NULL COMMENT '应用/图标 key',
+    vendor        VARCHAR(48)    NOT NULL DEFAULT '' COMMENT '厂商',
+    provider      VARCHAR(64)    NOT NULL DEFAULT '' COMMENT '上游平台名',
+    category      VARCHAR(16)    NOT NULL DEFAULT 'chat' COMMENT 'chat/image/video/music',
+    capabilities  VARCHAR(255)   NOT NULL DEFAULT '' COMMENT '能力标签，逗号分隔',
+    unit          VARCHAR(24)    NOT NULL DEFAULT '' COMMENT '计费单位',
+    price         DECIMAL(18, 6) NOT NULL DEFAULT 0 COMMENT '单价',
+    multiplier    DECIMAL(8, 2)  NOT NULL DEFAULT 1 COMMENT '倍率',
+    context       VARCHAR(24)    NOT NULL DEFAULT '—' COMMENT '上下文长度',
+    default_temp  DECIMAL(3, 1)  NOT NULL DEFAULT 0.7 COMMENT '默认温度',
+    max_output    INT            NOT NULL DEFAULT 8192 COMMENT '最大输出',
+    sort          INT            NOT NULL DEFAULT 0 COMMENT '排序',
+    description   VARCHAR(255)   NOT NULL DEFAULT '' COMMENT '说明',
+    recommended   TINYINT        NOT NULL DEFAULT 0 COMMENT '推荐位',
+    enabled       TINYINT        NOT NULL DEFAULT 1 COMMENT '是否上架',
+    created_at    DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at    DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    deleted       TINYINT        NOT NULL DEFAULT 0 COMMENT '逻辑删除',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_model_catalog_key (model_key, deleted),
+    KEY idx_model_catalog_app (app_key, enabled, deleted, sort)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT = '模型目录（卖什么模型）';
