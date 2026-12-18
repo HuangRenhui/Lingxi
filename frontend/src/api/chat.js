@@ -25,10 +25,10 @@ export async function streamChatCompletion(data, onDelta, signal) {
   const headers = { 'Content-Type': 'application/json' }
   if (token) headers.Authorization = `Bearer ${token}`
 
-  const response = await fetch(`${base}/chat`, {
+  const response = await fetch(`${base}/chat/stream`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ ...data, stream: true }),
+    body: JSON.stringify(data),
     signal
   })
 
@@ -55,33 +55,42 @@ export async function streamChatCompletion(data, onDelta, signal) {
   const decoder = new TextDecoder('utf-8')
   let buffer = ''
   let usage = null
+  let completed = false
 
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    const blocks = buffer.split('\n\n')
-    buffer = blocks.pop() || ''
-    for (const block of blocks) {
-      let eventName = 'message'
-      let payload = ''
-      for (const line of block.split('\n')) {
-        if (line.startsWith('event:')) eventName = line.slice(6).trim()
-        if (line.startsWith('data:')) payload += line.slice(5).trim()
-      }
-      if (!payload) continue
-      try {
-        const data = JSON.parse(payload)
-        if ((eventName === 'delta' || data.delta) && typeof data.delta === 'string') {
-          onDelta?.(data.delta)
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const blocks = buffer.split('\n\n')
+      buffer = blocks.pop() || ''
+      for (const block of blocks) {
+        let eventName = 'message'
+        let payload = ''
+        for (const line of block.split('\n')) {
+          if (line.startsWith('event:')) eventName = line.slice(6).trim()
+          if (line.startsWith('data:')) payload += line.slice(5).trim()
         }
-        if (eventName === 'usage' || data.usage) {
-          usage = data.usage?.content ? data.usage : data
+        if (!payload) continue
+        if (eventName === 'done' || payload === '[DONE]' || payload === '"[DONE]"') {
+          completed = true
         }
-      } catch (error) {
-        // 忽略上游心跳或格式异常的单个事件，不中断整段回复
+        try {
+          const data = JSON.parse(payload)
+          if ((eventName === 'delta' || data.delta) && typeof data.delta === 'string') {
+            onDelta?.(data.delta)
+          }
+          if (eventName === 'usage' || data.usage) {
+            usage = data.usage?.content ? data.usage : data
+          }
+        } catch (error) {
+          // 忽略上游心跳或格式异常的单个事件，不中断整段回复
+        }
       }
     }
+  } catch (error) {
+    // 服务端分块响应可能缺少终止块，但已收到 done 事件时视为正常结束
+    if (!(completed && /terminated/i.test(error?.message || ''))) throw error
   }
   return usage || {}
 }
