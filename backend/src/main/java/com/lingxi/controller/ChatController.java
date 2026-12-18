@@ -8,6 +8,8 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -26,15 +28,20 @@ public class ChatController {
     private final ModelGatewayService modelGatewayService;
 
     /**
-     * stream=true 时返回 SSE，按 delta / usage 事件分段推送；否则返回统一响应包装的完整结果。
+     * 非流式对话，返回统一响应包装的完整结果。
      */
     @PostMapping
     @Operation(summary = "模型对话")
-    public Object complete(@Valid @RequestBody ChatRequest request) {
-        if (Boolean.TRUE.equals(request.getStream())) {
-            return modelGatewayService.stream(request);
-        }
-        ChatCompletionVO result = modelGatewayService.complete(request);
-        return Result.success(result);
+    public Result<ChatCompletionVO> complete(@Valid @RequestBody ChatRequest request) {
+        return Result.success(modelGatewayService.complete(request));
+    }
+
+    /**
+     * SSE 流式对话，按 delta / usage / done 事件分段推送。
+     */
+    @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @Operation(summary = "模型对话（SSE 流式）")
+    public ResponseEntity<SseEmitter> stream(@Valid @RequestBody ChatRequest request) {
+        return ResponseEntity.ok(modelGatewayService.stream(request));
     }
 }

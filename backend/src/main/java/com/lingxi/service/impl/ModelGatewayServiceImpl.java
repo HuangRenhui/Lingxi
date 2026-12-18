@@ -46,6 +46,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
@@ -141,16 +142,34 @@ public class ModelGatewayServiceImpl implements ModelGatewayService {
     @Override
     public SseEmitter stream(ChatRequest request) {
         CallContext context = prepare(request);
-        SseEmitter emitter = new SseEmitter(0L);
+        SseEmitter emitter = new SseEmitter(Duration.ofMinutes(5).toMillis());
         AtomicBoolean recorded = new AtomicBoolean(false);
         AtomicReference<UsageTokens> tokensRef = new AtomicReference<>(new UsageTokens());
+        AtomicReference<CompletableFuture<?>> upstreamRef = new AtomicReference<>();
         StringBuilder content = new StringBuilder();
         long started = System.currentTimeMillis();
+
+        Runnable cancelUpstream = () -> {
+            CompletableFuture<?> future = upstreamRef.get();
+            if (future != null) {
+                future.cancel(true);
+            }
+        };
+        emitter.onCompletion(cancelUpstream);
+        emitter.onError(ex -> cancelUpstream.run());
+        emitter.onTimeout(() -> {
+            cancelUpstream.run();
+            try {
+                emitter.complete();
+            } catch (IllegalStateException ignored) {
+                // 已结束的 emitter 无需重复收尾
+            }
+        });
 
         try {
             String payload = buildPayload(request, context.channel.getModel(), true);
             HttpRequest httpRequest = buildHttpRequest(context.channel, payload);
-            httpClient.sendAsync(httpRequest, HttpResponse.BodyHandlers.ofLines())
+            CompletableFuture<?> upstream = httpClient.sendAsync(httpRequest, HttpResponse.BodyHandlers.ofLines())
                     .whenComplete((response, error) -> {
                         try {
                             if (error != null) {
@@ -158,35 +177,43 @@ public class ModelGatewayServiceImpl implements ModelGatewayService {
                             }
                             int status = response.statusCode();
                             if (!isSuccess(status)) {
-                                String detail = response.body().limit(20).collect(Collectors.joining(" "));
+                                String detail;
+                                try (var lines = response.body()) {
+                                    detail = lines.limit(20).collect(Collectors.joining(" "));
+                                }
                                 recordFailure(context, status, elapsed(started), new UsageTokens(),
                                         "上游返回 HTTP " + status + " " + truncate(detail, 120), recorded);
                                 completeWithError(emitter, ResultCode.MODEL_GATEWAY_FAILED);
                                 return;
                             }
-                            response.body().forEach(line -> {
-                                if (!line.startsWith("data:")) {
-                                    return;
-                                }
-                                String data = line.substring(5).trim();
-                                if (data.isEmpty() || "[DONE]".equals(data)) {
-                                    return;
-                                }
-                                try {
-                                    JsonNode chunk = MAPPER.readTree(data);
-                                    JsonNode delta = chunk.path("choices").path(0).path("delta").path("content");
-                                    if (delta.isTextual()) {
-                                        content.append(delta.asText());
-                                        sendDelta(emitter, delta.asText());
+                            try (var lines = response.body()) {
+                                lines.forEach(line -> {
+                                    if (!line.startsWith("data:")) {
+                                        return;
                                     }
-                                    JsonNode usage = chunk.path("usage");
-                                    if (!usage.isMissingNode() && !usage.isNull()) {
-                                        tokensRef.set(extractUsage(chunk));
+                                    String data = line.substring(5).trim();
+                                    if (data.isEmpty() || "[DONE]".equals(data)) {
+                                        return;
                                     }
-                                } catch (IOException ex) {
-                                    throw new IllegalStateException("解析上游流式响应失败", ex);
-                                }
-                            });
+                                    try {
+                                        JsonNode chunk = MAPPER.readTree(data);
+                                        JsonNode delta = chunk.path("choices").path(0).path("delta").path("content");
+                                        if (delta.isTextual()) {
+                                            content.append(delta.asText());
+                                            if (!sendDelta(emitter, delta.asText())) {
+                                                cancelUpstream.run();
+                                                throw new IllegalStateException("流式客户端已断开");
+                                            }
+                                        }
+                                        JsonNode usage = chunk.path("usage");
+                                        if (!usage.isMissingNode() && !usage.isNull()) {
+                                            tokensRef.set(extractUsage(chunk));
+                                        }
+                                    } catch (IOException ex) {
+                                        throw new IllegalStateException("解析上游流式响应失败", ex);
+                                    }
+                                });
+                            }
 
                             UsageTokens tokens = tokensRef.get();
                             Amounts amounts = calculateAmounts(context, request.getModel(), tokens);
@@ -203,6 +230,7 @@ public class ModelGatewayServiceImpl implements ModelGatewayService {
                             event.put("chargeCredits", amounts.charge);
                             event.put("balance", account.getBalance());
                             emitter.send(SseEmitter.event().name("usage").data(event));
+                            emitter.send(SseEmitter.event().name("done").data("[DONE]"));
                             emitter.complete();
                         } catch (Exception ex) {
                             log.warn("模型网关流式调用失败: requestId={}", context.requestId, ex);
@@ -215,6 +243,7 @@ public class ModelGatewayServiceImpl implements ModelGatewayService {
                             }
                         }
                     });
+            upstreamRef.set(upstream);
         } catch (BusinessException ex) {
             recordFailure(context, ex.getCode(), elapsed(started), new UsageTokens(), ex.getMessage(), recorded);
             throw ex;
@@ -395,14 +424,15 @@ public class ModelGatewayServiceImpl implements ModelGatewayService {
         }
     }
 
-    private void sendDelta(SseEmitter emitter, String delta) {
+    private boolean sendDelta(SseEmitter emitter, String delta) {
         Map<String, Object> data = new HashMap<>();
         data.put("delta", delta);
         try {
             emitter.send(SseEmitter.event().name("delta").data(data));
+            return true;
         } catch (IOException ex) {
-            // 客户端断开时继续读取上游，确保真实 usage 仍能落库并计费。
-            log.debug("流式客户端已断开，继续读取上游以完成计量");
+            log.debug("流式客户端已断开，取消上游读取");
+            return false;
         }
     }
 
