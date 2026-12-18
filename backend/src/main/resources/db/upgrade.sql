@@ -399,3 +399,34 @@ VALUES ('gpt-6-astra', 'GPT-6 Astra', 'chatgpt', 'OpenAI', 'OpenAI', 'chat', '�
         '首', 0.560000, 1.00, '—', 0.7, 8192, 16, '从提示词生成完整歌曲与人声。', 1, 1, 0),
        ('producer-2', 'FUZZ-2.0 Pro', 'producer', 'Producer', 'Suno', 'music', '编曲,分轨',
         '首', 0.580000, 1.00, '—', 0.7, 8192, 17, '编曲与分轨导出。', 0, 1, 0);
+
+-- ---------------------------------------------------------------------------
+-- N. 管理端操作日志表（仅当表不存在时创建，可重复执行）
+-- ---------------------------------------------------------------------------
+SET @lingxi_ddl = (
+    SELECT IF(COUNT(*) = 0,
+        'CREATE TABLE IF NOT EXISTS operation_log (
+            id          BIGINT        NOT NULL AUTO_INCREMENT COMMENT ''主键'',
+            operator_id BIGINT        NOT NULL DEFAULT 0 COMMENT ''操作人用户 ID'',
+            operator    VARCHAR(64)   NOT NULL DEFAULT '''' COMMENT ''操作人用户名'',
+            module      VARCHAR(64)   NOT NULL DEFAULT '''' COMMENT ''后台模块'',
+            action      VARCHAR(64)   NOT NULL DEFAULT '''' COMMENT ''操作动作'',
+            target      VARCHAR(255)  NOT NULL DEFAULT '''' COMMENT ''操作对象或请求路径'',
+            ip          VARCHAR(64)   NOT NULL DEFAULT '''' COMMENT ''来源 IP'',
+            result      VARCHAR(16)   NOT NULL DEFAULT ''SUCCESS'' COMMENT ''SUCCESS / FAILED'',
+            detail      VARCHAR(1000) NOT NULL DEFAULT '''' COMMENT ''请求说明或异常摘要'',
+            duration_ms INT           NOT NULL DEFAULT 0 COMMENT ''耗时（毫秒）'',
+            created_at  DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT ''操作时间'',
+            deleted     TINYINT       NOT NULL DEFAULT 0 COMMENT ''逻辑删除'',
+            PRIMARY KEY (id),
+            KEY idx_operation_log_created (created_at, deleted),
+            KEY idx_operation_log_filter (module, result, deleted, id)
+        ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT = ''管理端操作日志''',
+        'SELECT 1')
+    FROM information_schema.tables
+    WHERE table_schema = DATABASE()
+      AND table_name = 'operation_log'
+);
+PREPARE lingxi_upgrade_stmt FROM @lingxi_ddl;
+EXECUTE lingxi_upgrade_stmt;
+DEALLOCATE PREPARE lingxi_upgrade_stmt;

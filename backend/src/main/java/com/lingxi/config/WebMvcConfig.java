@@ -1,9 +1,11 @@
 package com.lingxi.config;
 
+import lombok.RequiredArgsConstructor;
 import org.springframework.boot.web.servlet.error.ErrorController;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.method.HandlerTypePredicate;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.PathMatchConfigurer;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
@@ -27,7 +29,16 @@ import java.util.function.Predicate;
  * 不受此前缀影响，握手地址仍需单独注册（见 WebSocketConfig）。</p>
  */
 @Configuration
+@RequiredArgsConstructor
 public class WebMvcConfig implements WebMvcConfigurer {
+
+    private final OperationLogInterceptor operationLogInterceptor;
+
+    @Override
+    public void addInterceptors(InterceptorRegistry registry) {
+        registry.addInterceptor(operationLogInterceptor)
+                .addPathPatterns("/api/admin/**", "/admin/**");
+    }
 
     @Override
     public void configurePathMatch(PathMatchConfigurer configurer) {

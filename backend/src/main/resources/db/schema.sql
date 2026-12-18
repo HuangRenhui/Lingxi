@@ -651,3 +651,23 @@ CREATE TABLE IF NOT EXISTS model_catalog (
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
   COLLATE = utf8mb4_general_ci COMMENT = '模型目录（卖什么模型）';
+
+CREATE TABLE IF NOT EXISTS operation_log (
+    id          BIGINT        NOT NULL AUTO_INCREMENT COMMENT '主键',
+    operator_id BIGINT        NOT NULL DEFAULT 0 COMMENT '操作人用户 ID',
+    operator    VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '操作人用户名',
+    module      VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '后台模块',
+    action      VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '操作动作',
+    target      VARCHAR(255)  NOT NULL DEFAULT '' COMMENT '操作对象或请求路径',
+    ip          VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '来源 IP',
+    result      VARCHAR(16)   NOT NULL DEFAULT 'SUCCESS' COMMENT 'SUCCESS / FAILED',
+    detail      VARCHAR(1000) NOT NULL DEFAULT '' COMMENT '请求说明或异常摘要',
+    duration_ms INT           NOT NULL DEFAULT 0 COMMENT '耗时（毫秒）',
+    created_at  DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '操作时间',
+    deleted     TINYINT       NOT NULL DEFAULT 0 COMMENT '逻辑删除',
+    PRIMARY KEY (id),
+    KEY idx_operation_log_created (created_at, deleted),
+    KEY idx_operation_log_filter (module, result, deleted, id)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT = '管理端操作日志';
