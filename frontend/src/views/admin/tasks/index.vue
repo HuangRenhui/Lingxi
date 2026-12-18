@@ -40,9 +40,9 @@
     <section class="panel table-panel">
       <div class="table-head">
         <h3>任务列表</h3>
-        <span>共 {{ filtered.length }} 个任务</span>
+        <span>共 {{ backendMode ? total : filtered.length }} 个任务</span>
       </div>
-      <el-table :data="paged">
+      <el-table :data="paged" v-loading="loading">
         <el-table-column label="任务" min-width="230">
           <template #default="{ row }">
             <div class="task-cell">
@@ -98,7 +98,7 @@
           v-model:current-page="page"
           layout="prev, pager, next"
           :page-size="pageSize"
-          :total="filtered.length"
+          :total="backendMode ? total : filtered.length"
           background
         />
       </div>
@@ -164,28 +164,46 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import dayjs from 'dayjs'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
+import { getAdminTaskStats, listAdminTasks as listBackendTasks, updateAdminTaskStatus } from '@/api/adminTask'
 import { saveAdminTasks } from '@/mock/admin'
-import { listAdminTasks } from '@/mock/platform'
+import { listAdminTasks as listDemoTasks } from '@/mock/platform'
 import { downloadCsv } from '@/utils/csv'
 
-const tasks = ref(listAdminTasks())
+const LAST_STATUS_LABEL = {
+  SUCCESS: '成功',
+  FAILED: '失败',
+  RUNNING: '运行中',
+  PENDING: '等待中',
+  ROUND_LIMIT: '轮次上限',
+  CANCELLED: '已取消'
+}
+
+const tasks = ref([])
 const keyword = ref('')
 const status = ref('all')
 const location = ref('all')
 const model = ref('all')
 const page = ref(1)
 const pageSize = 10
+const total = ref(0)
+const backendMode = ref(false)
+const backendStats = ref(null)
+const loading = ref(false)
 const drawerVisible = ref(false)
 const activeTask = ref(null)
+let requestSeq = 0
+let debounceTimer = null
 
-const modelOptions = [...new Set(tasks.value.map(task => task.model))]
+const modelOptions = ref([])
 
+// 后端模式直接渲染当前页；演示数据仍是全量数组，保持本地切片。
 const filtered = computed(() => {
+  if (backendMode.value) return tasks.value
   const text = keyword.value.trim().toLowerCase()
   return tasks.value.filter(task => {
     const matchKeyword =
@@ -200,17 +218,111 @@ const filtered = computed(() => {
   })
 })
 
-const paged = computed(() => filtered.value.slice((page.value - 1) * pageSize, page.value * pageSize))
+const paged = computed(() =>
+  backendMode.value
+    ? tasks.value
+    : filtered.value.slice((page.value - 1) * pageSize, page.value * pageSize)
+)
 
-const stats = computed(() => ({
-  total: tasks.value.length,
-  enabled: tasks.value.filter(task => task.status === 'ENABLED').length,
-  runs: tasks.value.reduce((sum, task) => sum + task.runCount, 0),
-  failing: tasks.value.filter(task => task.lastStatus === '失败').length
-}))
+const stats = computed(() => {
+  if (backendMode.value && backendStats.value) {
+    return {
+      total: Number(backendStats.value.total || 0),
+      enabled: Number(backendStats.value.enabled || 0),
+      runs: Number(backendStats.value.runs || 0),
+      failing: Number(backendStats.value.failing || 0)
+    }
+  }
+  return {
+    total: tasks.value.length,
+    enabled: tasks.value.filter(task => task.status === 'ENABLED').length,
+    runs: tasks.value.reduce((sum, task) => sum + (Number(task.runCount) || 0), 0),
+    failing: tasks.value.filter(task => task.lastStatus === '失败').length
+  }
+})
+
+function formatTime(value) {
+  if (!value) return '—'
+  const parsed = dayjs(value)
+  return parsed.isValid() ? parsed.format('YYYY-MM-DD HH:mm') : String(value)
+}
+
+function normalizeTask(row) {
+  return {
+    ...row,
+    lastStatus: LAST_STATUS_LABEL[row.lastStatus] || row.lastStatus || '—',
+    lastRunAt: formatTime(row.lastRunAt),
+    createdAt: formatTime(row.createdAt)
+  }
+}
+
+function queryParams(targetPage = page.value) {
+  const params = { page: targetPage, size: pageSize }
+  if (status.value !== 'all') params.status = status.value
+  if (location.value !== 'all') params.location = location.value
+  if (model.value !== 'all') params.model = model.value
+  const text = keyword.value.trim()
+  if (text) params.keyword = text
+  return params
+}
+
+async function loadData() {
+  if (debounceTimer) {
+    clearTimeout(debounceTimer)
+    debounceTimer = null
+  }
+  const seq = ++requestSeq
+  loading.value = true
+  try {
+    const [result, summary] = await Promise.all([listBackendTasks(queryParams()), getAdminTaskStats()])
+    if (seq !== requestSeq) return
+    // Mock 适配器对被拦截的未知路径返回空 data，视为后端不可用
+    if (!result || !Array.isArray(result.list)) throw new Error('任务接口不可用')
+    backendMode.value = true
+    tasks.value = result.list.map(normalizeTask)
+    total.value = Number(result.total || 0)
+    backendStats.value = summary || null
+    modelOptions.value = [...new Set(tasks.value.map(task => task.model).filter(Boolean))]
+  } catch (error) {
+    if (seq !== requestSeq) return
+    const httpStatus = error?.response?.status
+    // 鉴权失败交给请求拦截器统一处理，不能用演示数据掩盖
+    if (httpStatus === 401 || httpStatus === 403) return
+    if (!httpStatus) {
+      // 后端不可达时才回退本地演示数据
+      backendMode.value = false
+      const demo = listDemoTasks()
+      tasks.value = demo
+      total.value = demo.length
+      backendStats.value = null
+      modelOptions.value = [...new Set(demo.map(task => task.model).filter(Boolean))]
+      return
+    }
+    backendMode.value = true
+    tasks.value = []
+    total.value = 0
+    backendStats.value = null
+    ElMessage.error(`任务加载失败：${error?.message || '请稍后重试'}`)
+  } finally {
+    if (seq === requestSeq) loading.value = false
+  }
+}
+
+function scheduleLoad(delay = 250) {
+  if (debounceTimer) clearTimeout(debounceTimer)
+  debounceTimer = setTimeout(loadData, delay)
+}
+
+onMounted(loadData)
 
 watch([keyword, status, location, model], () => {
   page.value = 1
+  scheduleLoad()
+})
+
+watch(page, () => {
+  if (!backendMode.value) return
+  scheduleLoad(0)
 })
 
 function resetFilters() {
@@ -220,9 +332,23 @@ function resetFilters() {
   model.value = 'all'
 }
 
-function onStatusChange(row) {
+async function onStatusChange(row) {
+  const next = row.status
+  if (backendMode.value) {
+    try {
+      await updateAdminTaskStatus(row.id, next)
+      await loadData()
+      ElMessage.success(`${row.name} 已${next === 'ENABLED' ? '启用' : '停用'}`)
+    } catch (error) {
+      const httpStatus = error?.response?.status
+      if (httpStatus === 401 || httpStatus === 403) return
+      row.status = next === 'ENABLED' ? 'DISABLED' : 'ENABLED'
+      ElMessage.error(`状态更新失败：${error?.message || '请稍后重试'}`)
+    }
+    return
+  }
   saveAdminTasks(tasks.value)
-  ElMessage.success(`${row.name} 已${row.status === 'ENABLED' ? '启用' : '停用'}`)
+  ElMessage.success(`${row.name} 已${next === 'ENABLED' ? '启用' : '停用'}`)
 }
 
 function openDetail(row) {
@@ -230,11 +356,20 @@ function openDetail(row) {
   drawerVisible.value = true
 }
 
-function exportCsv() {
+async function exportCsv() {
+  let rows = filtered.value
+  if (backendMode.value) {
+    try {
+      const result = await listBackendTasks({ ...queryParams(1), page: 1, size: 100 })
+      if (Array.isArray(result?.list)) rows = result.list.map(normalizeTask)
+    } catch (error) {
+      ElMessage.warning('导出接口不可用，已使用当前页数据')
+    }
+  }
   downloadCsv(
     `任务列表-${dayjs().format('YYYYMMDD')}.csv`,
     ['任务ID', '任务名称', '所属用户', '模型', '执行频率', '运行位置', '状态', '运行次数', '最近状态', '最近运行', '创建时间'],
-    filtered.value.map(task => [
+    rows.map(task => [
       task.id,
       task.name,
       task.user,
@@ -248,7 +383,7 @@ function exportCsv() {
       task.createdAt
     ])
   )
-  ElMessage.success(`已导出 ${filtered.value.length} 条任务数据`)
+  ElMessage.success(`已导出 ${rows.length} 条任务数据`)
 }
 </script>
 
