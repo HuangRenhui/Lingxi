@@ -1,13 +1,18 @@
 package com.lingxi.service.impl;
 
 import com.lingxi.common.BusinessException;
+import com.lingxi.vo.AdminTaskVO;
 import com.lingxi.vo.PageResult;
 import com.lingxi.common.ResultCode;
 import com.lingxi.dto.TaskCreateRequest;
 import com.lingxi.dto.TaskUpdateRequest;
 import com.lingxi.entity.AiTask;
+import com.lingxi.entity.AiTaskRun;
+import com.lingxi.entity.SysUser;
 import com.lingxi.entity.UserDevice;
 import com.lingxi.mapper.AiTaskMapper;
+import com.lingxi.mapper.AiTaskRunMapper;
+import com.lingxi.mapper.SysUserMapper;
 import com.lingxi.mapper.UserDeviceMapper;
 import com.lingxi.security.SecurityUtils;
 import com.lingxi.service.AgentTaskService;
@@ -27,8 +32,14 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -47,13 +58,19 @@ public class AgentTaskServiceImpl implements AgentTaskService {
     private final AiTaskMapper aiTaskMapper;
     private final UserDeviceMapper userDeviceMapper;
     private final SensitiveWordService sensitiveWordService;
+    private final SysUserMapper sysUserMapper;
+    private final AiTaskRunMapper aiTaskRunMapper;
 
     public AgentTaskServiceImpl(AiTaskMapper aiTaskMapper,
                                 UserDeviceMapper userDeviceMapper,
-                                SensitiveWordService sensitiveWordService) {
+                                SensitiveWordService sensitiveWordService,
+                                SysUserMapper sysUserMapper,
+                                AiTaskRunMapper aiTaskRunMapper) {
         this.aiTaskMapper = aiTaskMapper;
         this.userDeviceMapper = userDeviceMapper;
         this.sensitiveWordService = sensitiveWordService;
+        this.sysUserMapper = sysUserMapper;
+        this.aiTaskRunMapper = aiTaskRunMapper;
     }
 
     @Override
@@ -224,6 +241,214 @@ public class AgentTaskServiceImpl implements AgentTaskService {
             throw new BusinessException(ResultCode.TASK_CONCURRENT_MODIFIED);
         }
         return toVO(aiTaskMapper.selectById(id));
+    }
+
+    @Override
+    public PageResult<AdminTaskVO> listAdmin(int page, int size, String keyword, String status,
+                                              String location, String model) {
+        requireAdmin();
+        int current = Math.max(page, 1);
+        int pageSize = size < 1 ? 20 : Math.min(size, 100);
+        String statusFilter = normalizeFilter(status);
+        if (statusFilter != null && !isAllowed(statusFilter, "ENABLED", "DISABLED")) {
+            throw new BusinessException(ResultCode.PARAM_ERROR);
+        }
+        String locationFilter = normalizeLocation(location);
+        String modelFilter = StringUtils.hasText(model) ? model.trim() : null;
+        String text = StringUtils.hasText(keyword) ? escapeLike(keyword.trim()) : null;
+
+        // 关键词同时匹配任务名 / 模型 / 归属用户（展示名与登录名）。先用 LIKE 找到匹配用户，
+        // 再把用户 ID 作为 OR 条件并入任务查询，保证分页与 total 由 SQL 一次算准。
+        List<Long> matchedUserIds = Collections.emptyList();
+        if (text != null) {
+            matchedUserIds = sysUserMapper.selectList(new LambdaQueryWrapper<SysUser>()
+                            .like(SysUser::getNickname, text)
+                            .or()
+                            .like(SysUser::getUsername, text))
+                    .stream()
+                    .map(SysUser::getId)
+                    .collect(Collectors.toList());
+        }
+        final List<Long> userIds = matchedUserIds;
+        Page<AiTask> result = aiTaskMapper.selectPage(new Page<>(current, pageSize),
+                new LambdaQueryWrapper<AiTask>()
+                        .eq(statusFilter != null, AiTask::getStatus, statusFilter)
+                        .eq(locationFilter != null, AiTask::getRunLocation, locationFilter)
+                        .eq(modelFilter != null, AiTask::getModel, modelFilter)
+                        .and(text != null, wrapper -> wrapper
+                                .like(AiTask::getName, text)
+                                .or()
+                                .like(AiTask::getModel, text)
+                                .or(!userIds.isEmpty(), inner -> inner.in(AiTask::getUserId, userIds)))
+                        .orderByDesc(AiTask::getCreatedAt)
+                        .orderByDesc(AiTask::getId));
+        List<AiTask> tasks = result.getRecords();
+
+        Map<Long, SysUser> users = loadUsers(tasks);
+        Map<Long, AiTaskRun> lastRuns = loadLastRuns(tasks);
+        List<AdminTaskVO> records = tasks.stream()
+                .map(task -> toAdminVO(task, users.get(task.getUserId()), lastRuns.get(task.getId())))
+                .collect(Collectors.toList());
+        return PageResult.of(records, result.getTotal(), current, pageSize);
+    }
+
+    @Override
+    public AdminTaskVO.Stats adminTaskStats() {
+        requireAdmin();
+        List<AiTask> tasks = aiTaskMapper.selectList(null);
+        AdminTaskVO.Stats stats = new AdminTaskVO.Stats();
+        stats.setTotal(tasks.size());
+        stats.setEnabled(tasks.stream().filter(task -> "ENABLED".equals(task.getStatus())).count());
+        stats.setRuns(tasks.stream()
+                .mapToLong(task -> task.getRunCount() == null ? 0L : task.getRunCount())
+                .sum());
+        // 最近一次运行失败的任务数：按任务最近一条运行记录状态统计。
+        Map<Long, AiTaskRun> lastRuns = loadLastRuns(tasks);
+        stats.setFailing(lastRuns.values().stream()
+                .filter(run -> "FAILED".equals(run.getStatus()))
+                .count());
+        return stats;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AdminTaskVO updateStatusByAdmin(Long id, String status) {
+        requireAdmin();
+        if (!"ENABLED".equals(status) && !"DISABLED".equals(status)) {
+            throw new BusinessException(ResultCode.TASK_STATUS_INVALID);
+        }
+        AiTask task = id == null ? null : aiTaskMapper.selectById(id);
+        if (task == null) {
+            throw new BusinessException(ResultCode.TASK_NOT_FOUND);
+        }
+        String expectedStatus = task.getStatus();
+        if (status.equals(expectedStatus)) {
+            Map<Long, SysUser> user = loadUsers(Collections.singletonList(task));
+            Map<Long, AiTaskRun> lastRun = loadLastRuns(Collections.singletonList(task));
+            return toAdminVO(task, user.get(task.getUserId()), lastRun.get(task.getId()));
+        }
+        int affected = aiTaskMapper.update(null, new LambdaUpdateWrapper<AiTask>()
+                .eq(AiTask::getId, id)
+                .eq(AiTask::getStatus, expectedStatus)
+                .set(AiTask::getStatus, status)
+                .set(AiTask::getUpdatedAt, LocalDateTime.now()));
+        if (affected == 0) {
+            throw new BusinessException(ResultCode.TASK_CONCURRENT_MODIFIED);
+        }
+        AiTask updated = aiTaskMapper.selectById(id);
+        Map<Long, SysUser> users = loadUsers(Collections.singletonList(updated));
+        Map<Long, AiTaskRun> lastRuns = loadLastRuns(Collections.singletonList(updated));
+        return toAdminVO(updated, users.get(updated.getUserId()), lastRuns.get(updated.getId()));
+    }
+
+    private Map<Long, SysUser> loadUsers(List<AiTask> tasks) {
+        Set<Long> userIds = tasks.stream()
+                .map(AiTask::getUserId)
+                .filter(id -> id != null)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        if (userIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        return sysUserMapper.selectBatchIds(userIds).stream()
+                .collect(Collectors.toMap(SysUser::getId, Function.identity(), (first, ignored) -> first));
+    }
+
+    private Map<Long, AiTaskRun> loadLastRuns(List<AiTask> tasks) {
+        Set<Long> taskIds = tasks.stream()
+                .map(AiTask::getId)
+                .filter(id -> id != null)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        if (taskIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        // 按 id 倒序取每个任务最近一条运行记录，用于「最近状态」。
+        List<AiTaskRun> runs = aiTaskRunMapper.selectList(new LambdaQueryWrapper<AiTaskRun>()
+                .in(AiTaskRun::getTaskId, taskIds)
+                .orderByDesc(AiTaskRun::getId));
+        Map<Long, AiTaskRun> lastRuns = new HashMap<>();
+        for (AiTaskRun run : runs) {
+            lastRuns.putIfAbsent(run.getTaskId(), run);
+        }
+        return lastRuns;
+    }
+
+    private AdminTaskVO toAdminVO(AiTask task, SysUser user, AiTaskRun lastRun) {
+        AdminTaskVO vo = new AdminTaskVO();
+        vo.setId(task.getId());
+        vo.setName(task.getName());
+        vo.setPromptTemplate(task.getPromptTemplate());
+        vo.setUser(user == null ? null : user.getNickname());
+        vo.setUsername(user == null ? null : user.getUsername());
+        vo.setModel(task.getModel());
+        vo.setFrequency(frequency(task));
+        vo.setLocation("LOCAL".equals(task.getRunLocation()) ? "本机" : "云端");
+        vo.setTimezone(task.getTimezone());
+        vo.setStatus(task.getStatus());
+        vo.setRunCount(task.getRunCount() == null ? 0L : task.getRunCount());
+        vo.setLastStatus(lastRun == null ? null : lastRun.getStatus());
+        vo.setLastRunAt(lastRun == null ? null : lastRun.getCreatedAt());
+        vo.setMaxRounds(task.getMaxRounds());
+        vo.setCreatedAt(task.getCreatedAt());
+        return vo;
+    }
+
+    private String frequency(AiTask task) {
+        String type = task.getScheduleType();
+        String time = StringUtils.hasText(task.getExecuteTime()) ? task.getExecuteTime() : "09:00";
+        if ("INTERVAL".equals(type)) {
+            return "每 " + (task.getIntervalMinutes() == null ? 60 : task.getIntervalMinutes()) + " 分钟";
+        }
+        if ("HOURLY".equals(type)) {
+            return "每小时";
+        }
+        if ("WEEKLY".equals(type)) {
+            return "每周 " + (StringUtils.hasText(task.getWeekDays()) ? task.getWeekDays() : "1") + " " + time;
+        }
+        if ("CRON".equals(type)) {
+            return StringUtils.hasText(task.getCronExpr()) ? task.getCronExpr() : "自定义";
+        }
+        return "每天 " + time;
+    }
+
+    private String escapeLike(String value) {
+        return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+    }
+
+    private String normalizeFilter(String value) {
+        if (!StringUtils.hasText(value)) {
+            return null;
+        }
+        String normalized = value.trim().toUpperCase(Locale.ROOT);
+        return "ALL".equals(normalized) ? null : normalized;
+    }
+
+    private String normalizeLocation(String value) {
+        if (!StringUtils.hasText(value)) {
+            return null;
+        }
+        String normalized = value.trim();
+        if ("云端".equals(normalized) || "CLOUD".equals(normalized.toUpperCase(Locale.ROOT))) {
+            return "CLOUD";
+        }
+        if ("本机".equals(normalized) || "LOCAL".equals(normalized.toUpperCase(Locale.ROOT))) {
+            return "LOCAL";
+        }
+        throw new BusinessException(ResultCode.PARAM_ERROR);
+    }
+
+    private boolean isAllowed(String value, String... allowed) {
+        for (String item : allowed) {
+            if (item.equals(value)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void requireAdmin() {
+        if (!"ADMIN".equals(SecurityUtils.getLoginUser().getRole())) {
+            throw new BusinessException(ResultCode.ADMIN_REQUIRED);
+        }
     }
 
     private AiTask getOwnedTask(Long id) {
