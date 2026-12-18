@@ -3,6 +3,7 @@ import service from '@/utils/request'
 import { getAdminToken, getToken, getUser } from '@/utils/auth'
 import { ADMIN_BASE } from '@/config/admin'
 import { loadAssets, loadDemoTasks, loadNotifications, loadTaskRuns, saveAssets, saveNotifications } from './account'
+import { loadOperationLogs } from './admin-extra'
 
 /**
  * 前端 Mock 模式
@@ -265,6 +266,7 @@ const BACKEND_PATH_PATTERNS = [
   /^\/referrals(\/|$)/,
   /^\/admin\/monitor(\/|$)/,
   /^\/admin\/task-runs(\/|$)/,
+  /^\/admin\/operation-logs(\/|$)/,
   /^\/chat(\/|$)/
 ]
 
@@ -458,6 +460,45 @@ async function handleMockRequest(config) {
     }
     if (method === 'GET' && path === '/agent/tasks') {
       return ok(loadDemoTasks(), config)
+    }
+
+    // 操作日志：演示模式下由本地种子支撑服务端分页与统计
+    if (method === 'GET' && path === '/admin/operation-logs') {
+      const params = config.params || {}
+      let list = loadOperationLogs()
+      if (params.keyword) {
+        const text = String(params.keyword).toLowerCase()
+        list = list.filter(item =>
+          `${item.operator}${item.target}${item.detail}${item.action}`.toLowerCase().includes(text))
+      }
+      if (params.module && params.module !== 'all') {
+        list = list.filter(item => item.module === params.module)
+      }
+      if (params.result && params.result !== 'all') {
+        list = list.filter(item => item.result === params.result)
+      }
+      if (params.startDate && params.endDate) {
+        list = list.filter(item => {
+          const day = String(item.createdAt).slice(0, 10)
+          return day >= params.startDate && day <= params.endDate
+        })
+      }
+      return ok(paginate(list, params), config)
+    }
+    if (method === 'GET' && path === '/admin/operation-logs/stats') {
+      const all = loadOperationLogs()
+      const today = new Date().toLocaleDateString('sv-SE')
+      const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000
+      const moduleOptions = Array.from(new Set(all.map(item => item.module))).sort()
+      return ok({
+        today: all.filter(item => String(item.createdAt).startsWith(today)).length,
+        failed: all.filter(item => item.result === 'FAILED').length,
+        operators: new Set(all.filter(item =>
+          new Date(String(item.createdAt).replace(' ', 'T')).getTime() >= weekAgo
+        ).map(item => item.operator)).size,
+        modules: moduleOptions.length,
+        moduleOptions
+      }, config)
     }
 
     if (method === 'POST' && path === '/auth/email-code') {

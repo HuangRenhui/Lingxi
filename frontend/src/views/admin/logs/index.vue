@@ -22,7 +22,7 @@
       </el-input>
       <el-select v-model="module" class="filter-item">
         <el-option label="全部模块" value="all" />
-        <el-option v-for="item in modules" :key="item" :label="item" :value="item" />
+        <el-option v-for="item in moduleOptions" :key="item" :label="item" :value="item" />
       </el-select>
       <el-select v-model="result" class="filter-item">
         <el-option label="全部结果" value="all" />
@@ -43,10 +43,10 @@
     <section class="panel table-panel">
       <div class="table-head">
         <h3>日志列表</h3>
-        <span>共 {{ filtered.length }} 条记录</span>
+        <span>共 {{ total }} 条记录</span>
       </div>
 
-      <el-table :data="paged" size="small">
+      <el-table :data="logs" size="small">
         <el-table-column prop="createdAt" label="时间" width="150" />
         <el-table-column label="操作人" width="120">
           <template #default="{ row }">
@@ -83,8 +83,9 @@
           v-model:current-page="page"
           layout="prev, pager, next"
           :page-size="pageSize"
-          :total="filtered.length"
+          :total="total"
           background
+          @current-change="loadData"
         />
       </div>
     </section>
@@ -129,15 +130,19 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import dayjs from 'dayjs'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
+import { listAdminOperationLogs, getAdminOperationLogStats } from '@/api/adminOperationLog'
 import { loadOperationLogs } from '@/mock/admin-extra'
 import { downloadCsv } from '@/utils/csv'
 
-const logs = ref(loadOperationLogs())
+const logs = ref([])
+const total = ref(0)
+const stats = ref({ today: 0, failed: 0, operators: 0, modules: 0 })
+const moduleOptions = ref([])
 const keyword = ref('')
 const module = ref('all')
 const result = ref('all')
@@ -146,43 +151,88 @@ const page = ref(1)
 const pageSize = 10
 const detailVisible = ref(false)
 const detail = ref(null)
+const backendMode = ref(true)
 
-const modules = computed(() => Array.from(new Set(logs.value.map(item => item.module))))
-
-const stats = computed(() => {
-  const today = dayjs().format('YYYY-MM-DD')
-  const weekAgo = dayjs().subtract(7, 'day')
-  return {
-    today: logs.value.filter(item => item.createdAt.startsWith(today)).length,
-    failed: logs.value.filter(item => item.result === 'FAILED').length,
-    operators: new Set(
-      logs.value.filter(item => dayjs(item.createdAt).isAfter(weekAgo)).map(item => item.operator)
-    ).size,
-    modules: modules.value.length
+function queryParams() {
+  const params = { page: page.value, size: pageSize }
+  const text = keyword.value.trim()
+  if (text) params.keyword = text
+  if (module.value !== 'all') params.module = module.value
+  if (result.value !== 'all') params.result = result.value
+  if (range.value?.length === 2) {
+    params.startDate = dayjs(range.value[0]).format('YYYY-MM-DD')
+    params.endDate = dayjs(range.value[1]).format('YYYY-MM-DD')
   }
-})
+  return params
+}
 
-const filtered = computed(() => {
-  const text = keyword.value.trim().toLowerCase()
-  return logs.value.filter(item => {
+function filterLocal(list) {
+  const params = queryParams()
+  const text = String(params.keyword || '').toLowerCase()
+  return list.filter(item => {
     const matchKeyword =
       !text ||
       `${item.operator}${item.target}${item.detail}${item.action}`.toLowerCase().includes(text)
-    const matchModule = module.value === 'all' || item.module === module.value
-    const matchResult = result.value === 'all' || item.result === result.value
+    const matchModule = !params.module || item.module === params.module
+    const matchResult = !params.result || item.result === params.result
     let matchRange = true
-    if (range.value?.length === 2) {
-      const day = item.createdAt.slice(0, 10)
-      matchRange = day >= dayjs(range.value[0]).format('YYYY-MM-DD') && day <= dayjs(range.value[1]).format('YYYY-MM-DD')
+    if (params.startDate && params.endDate) {
+      const day = String(item.createdAt).slice(0, 10)
+      matchRange = day >= params.startDate && day <= params.endDate
     }
     return matchKeyword && matchModule && matchResult && matchRange
   })
-})
+}
 
-const paged = computed(() => filtered.value.slice((page.value - 1) * pageSize, page.value * pageSize))
+function applyLocal() {
+  backendMode.value = false
+  const all = loadOperationLogs()
+  const filtered = filterLocal(all)
+  total.value = filtered.length
+  logs.value = filtered.slice((page.value - 1) * pageSize, page.value * pageSize)
+  const today = dayjs().format('YYYY-MM-DD')
+  const weekAgo = dayjs().subtract(7, 'day')
+  stats.value = {
+    today: all.filter(item => String(item.createdAt).startsWith(today)).length,
+    failed: all.filter(item => item.result === 'FAILED').length,
+    operators: new Set(
+      all.filter(item => dayjs(item.createdAt).isAfter(weekAgo)).map(item => item.operator)
+    ).size,
+    modules: new Set(all.map(item => item.module)).size
+  }
+  moduleOptions.value = Array.from(new Set(all.map(item => item.module)))
+}
+
+async function loadData() {
+  try {
+    const [list, summary] = await Promise.all([
+      listAdminOperationLogs(queryParams()),
+      getAdminOperationLogStats()
+    ])
+    backendMode.value = true
+    logs.value = list.list || []
+    total.value = list.total || 0
+    stats.value = {
+      today: summary.today || 0,
+      failed: summary.failed || 0,
+      operators: summary.operators || 0,
+      modules: summary.modules || 0
+    }
+    moduleOptions.value = summary.moduleOptions || []
+  } catch (error) {
+    // 业务错误（如无权限）按空态处理，仅后端不可达时回退演示数据
+    if (error?.response?.status) {
+      logs.value = []
+      total.value = 0
+      return
+    }
+    applyLocal()
+  }
+}
 
 watch([keyword, module, result, range], () => {
   page.value = 1
+  loadData()
 })
 
 function resetFilters() {
@@ -197,11 +247,14 @@ function openDetail(row) {
   detailVisible.value = true
 }
 
-function exportCsv() {
+async function exportCsv() {
+  const rows = backendMode.value
+    ? (await listAdminOperationLogs({ ...queryParams(), page: 1, size: 100 })).list || []
+    : filterLocal(loadOperationLogs())
   downloadCsv(
     `操作日志-${dayjs().format('YYYYMMDD')}.csv`,
     ['时间', '操作人', '模块', '动作', '对象', 'IP', '结果', '详情'],
-    filtered.value.map(item => [
+    rows.map(item => [
       item.createdAt,
       item.operator,
       item.module,
@@ -212,8 +265,10 @@ function exportCsv() {
       item.detail
     ])
   )
-  ElMessage.success(`已导出 ${filtered.value.length} 条日志`)
+  ElMessage.success(`已导出 ${rows.length} 条日志`)
 }
+
+onMounted(loadData)
 </script>
 
 <style scoped>
