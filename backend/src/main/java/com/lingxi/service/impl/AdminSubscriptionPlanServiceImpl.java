@@ -12,6 +12,7 @@ import com.lingxi.entity.SubscriptionPlan;
 import com.lingxi.mapper.SubscriptionPlanMapper;
 import com.lingxi.security.SecurityUtils;
 import com.lingxi.service.AdminSubscriptionPlanService;
+import com.lingxi.service.SubscriptionPlanLogService;
 import com.lingxi.vo.SubscriptionPlanVO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -33,6 +34,7 @@ public class AdminSubscriptionPlanServiceImpl implements AdminSubscriptionPlanSe
     private static final int MAX_PAGE_SIZE = 100;
 
     private final SubscriptionPlanMapper subscriptionPlanMapper;
+    private final SubscriptionPlanLogService subscriptionPlanLogService;
 
     @Override
     public PageResult<SubscriptionPlanVO> list(int page, int size, String keyword) {
@@ -163,6 +165,8 @@ public class AdminSubscriptionPlanServiceImpl implements AdminSubscriptionPlanSe
         if (saved == null) {
             throw new BusinessException(ResultCode.SUBSCRIPTION_PLAN_NOT_FOUND);
         }
+        // 与套餐更新同一事务内追加变更流水，操作人取登录态，失败则整笔回滚。
+        subscriptionPlanLogService.record(plan, saved, SecurityUtils.getLoginUser().getUsername());
         return toVO(saved);
     }
 

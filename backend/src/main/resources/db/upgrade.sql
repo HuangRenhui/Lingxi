@@ -21,10 +21,24 @@ EXECUTE lingxi_upgrade_stmt;
 DEALLOCATE PREPARE lingxi_upgrade_stmt;
 
 -- ---------------------------------------------------------------------------
--- 2. 计费规则唯一索引：先移除同名普通索引，再条件创建唯一索引
+-- 2. 计费规则增加 model_key 列，并把唯一索引切换到 (target, model_key, deleted)
+--    旧库先加列（默认空串），再移除旧唯一索引并按新列重建；存量 0 行无需迁移。
 -- ---------------------------------------------------------------------------
 SET @lingxi_ddl = (
-    SELECT IF(COUNT(*) > 0 AND SUM(non_unique = 0) = 0,
+    SELECT IF(COUNT(*) = 0,
+        'ALTER TABLE billing_rule ADD COLUMN model_key VARCHAR(64) NOT NULL DEFAULT '''' COMMENT ''模型标识（与 model_catalog.model_key 对齐）'' AFTER model',
+        'SELECT 1')
+    FROM information_schema.columns
+    WHERE table_schema = DATABASE()
+      AND table_name = 'billing_rule'
+      AND column_name = 'model_key'
+);
+PREPARE lingxi_upgrade_stmt FROM @lingxi_ddl;
+EXECUTE lingxi_upgrade_stmt;
+DEALLOCATE PREPARE lingxi_upgrade_stmt;
+
+SET @lingxi_ddl = (
+    SELECT IF(COUNT(*) > 0,
         'ALTER TABLE billing_rule DROP INDEX uk_billing_rule_target',
         'SELECT 1')
     FROM information_schema.statistics
@@ -38,13 +52,12 @@ DEALLOCATE PREPARE lingxi_upgrade_stmt;
 
 SET @lingxi_ddl = (
     SELECT IF(COUNT(*) = 0,
-        'ALTER TABLE billing_rule ADD UNIQUE KEY uk_billing_rule_target (target, model, deleted)',
+        'ALTER TABLE billing_rule ADD UNIQUE KEY uk_billing_rule_target (target, model_key, deleted)',
         'SELECT 1')
     FROM information_schema.statistics
     WHERE table_schema = DATABASE()
       AND table_name = 'billing_rule'
       AND index_name = 'uk_billing_rule_target'
-      AND non_unique = 0
 );
 PREPARE lingxi_upgrade_stmt FROM @lingxi_ddl;
 EXECUTE lingxi_upgrade_stmt;
@@ -426,6 +439,53 @@ SET @lingxi_ddl = (
     FROM information_schema.tables
     WHERE table_schema = DATABASE()
       AND table_name = 'operation_log'
+);
+PREPARE lingxi_upgrade_stmt FROM @lingxi_ddl;
+EXECUTE lingxi_upgrade_stmt;
+DEALLOCATE PREPARE lingxi_upgrade_stmt;
+
+-- ---------------------------------------------------------------------------
+-- O. 应用与工具开关表（仅当表不存在时创建，可重复执行）
+-- ---------------------------------------------------------------------------
+SET @lingxi_ddl = (
+    SELECT IF(COUNT(*) = 0,
+        'CREATE TABLE IF NOT EXISTS application_switch (
+            id          BIGINT       NOT NULL AUTO_INCREMENT COMMENT ''主键'',
+            app_key     VARCHAR(64)  NOT NULL COMMENT ''应用/工具标识'',
+            enabled     TINYINT      NOT NULL DEFAULT 1 COMMENT ''是否启用：1 是 / 0 否'',
+            created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT ''创建时间'',
+            updated_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT ''更新时间'',
+            PRIMARY KEY (id),
+            UNIQUE KEY uk_application_switch_key (app_key)
+        ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT = ''管理端应用与工具开关''',
+        'SELECT 1')
+    FROM information_schema.tables
+    WHERE table_schema = DATABASE()
+      AND table_name = 'application_switch'
+);
+PREPARE lingxi_upgrade_stmt FROM @lingxi_ddl;
+EXECUTE lingxi_upgrade_stmt;
+DEALLOCATE PREPARE lingxi_upgrade_stmt;
+
+-- ---------------------------------------------------------------------------
+-- P. 订阅套餐变更记录表（仅当表不存在时创建，可重复执行）
+-- ---------------------------------------------------------------------------
+SET @lingxi_ddl = (
+    SELECT IF(COUNT(*) = 0,
+        'CREATE TABLE IF NOT EXISTS subscription_plan_log (
+            id          BIGINT       NOT NULL AUTO_INCREMENT COMMENT ''主键'',
+            plan_id     BIGINT       NOT NULL DEFAULT 0 COMMENT ''套餐 ID'',
+            plan_name   VARCHAR(64)  NOT NULL DEFAULT '''' COMMENT ''套餐名称快照'',
+            action      VARCHAR(500) NOT NULL DEFAULT '''' COMMENT ''变更内容'',
+            operator    VARCHAR(64)  NOT NULL DEFAULT '''' COMMENT ''操作人用户名'',
+            created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT ''变更时间'',
+            PRIMARY KEY (id),
+            KEY idx_plan_log_created (created_at)
+        ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT = ''订阅套餐变更记录''',
+        'SELECT 1')
+    FROM information_schema.tables
+    WHERE table_schema = DATABASE()
+      AND table_name = 'subscription_plan_log'
 );
 PREPARE lingxi_upgrade_stmt FROM @lingxi_ddl;
 EXECUTE lingxi_upgrade_stmt;

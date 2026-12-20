@@ -411,8 +411,9 @@ CREATE TABLE IF NOT EXISTS redeem_code (
 CREATE TABLE IF NOT EXISTS billing_rule (
     id              BIGINT         NOT NULL AUTO_INCREMENT COMMENT '主键',
     category        VARCHAR(16)    NOT NULL COMMENT '计费类型：对话 / 图片 / 视频 / 音乐',
-    target          VARCHAR(64)    NOT NULL COMMENT '应用名称',
-    model           VARCHAR(64)    NOT NULL COMMENT '模型名称',
+    target          VARCHAR(64)    NOT NULL COMMENT '应用名称（与目录 appKey 对齐）',
+    model           VARCHAR(64)    NOT NULL COMMENT '模型展示名',
+    model_key       VARCHAR(64)    NOT NULL DEFAULT '' COMMENT '模型标识（与 model_catalog.model_key 对齐，网关按此匹配）',
     unit            VARCHAR(32)    NOT NULL COMMENT '计费单位',
     price_in        DECIMAL(18, 6) NOT NULL DEFAULT 0 COMMENT '输入单价（积分）',
     price_out       DECIMAL(18, 6) NOT NULL DEFAULT 0 COMMENT '输出单价（积分）',
@@ -425,7 +426,7 @@ CREATE TABLE IF NOT EXISTS billing_rule (
     updated_at      DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     deleted         TINYINT        NOT NULL DEFAULT 0 COMMENT '逻辑删除',
     PRIMARY KEY (id),
-    UNIQUE KEY uk_billing_rule_target (target, model, deleted)
+    UNIQUE KEY uk_billing_rule_target (target, model_key, deleted)
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
   COLLATE = utf8mb4_general_ci COMMENT = '计费规则';
@@ -671,3 +672,28 @@ CREATE TABLE IF NOT EXISTS operation_log (
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
   COLLATE = utf8mb4_general_ci COMMENT = '管理端操作日志';
+
+CREATE TABLE IF NOT EXISTS application_switch (
+    id          BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    app_key     VARCHAR(64)  NOT NULL COMMENT '应用/工具标识（来自前端 config/tools）',
+    enabled     TINYINT      NOT NULL DEFAULT 1 COMMENT '是否启用：1 是 / 0 否',
+    created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_application_switch_key (app_key)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT = '管理端应用与工具开关';
+
+CREATE TABLE IF NOT EXISTS subscription_plan_log (
+    id          BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    plan_id     BIGINT       NOT NULL DEFAULT 0 COMMENT '套餐 ID',
+    plan_name   VARCHAR(64)  NOT NULL DEFAULT '' COMMENT '套餐名称快照',
+    action      VARCHAR(500) NOT NULL DEFAULT '' COMMENT '变更内容（before → after）',
+    operator    VARCHAR(64)  NOT NULL DEFAULT '' COMMENT '操作人用户名',
+    created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '变更时间',
+    PRIMARY KEY (id),
+    KEY idx_plan_log_created (created_at)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_general_ci COMMENT = '订阅套餐变更记录';
