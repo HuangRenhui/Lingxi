@@ -63,4 +63,7 @@ public interface TaskRunService {
 
     /** 待执行运行记录 ID，按创建顺序取。 */
     List<Long> listPendingIds(int limit);
+
+    /** 统计指定用户当前 RUNNING 的运行记录数，用于单用户并发上限控制。 */
+    int countRunningByUser(Long userId);
 }

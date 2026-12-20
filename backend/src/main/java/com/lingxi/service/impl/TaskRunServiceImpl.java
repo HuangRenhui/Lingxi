@@ -311,6 +311,17 @@ public class TaskRunServiceImpl implements TaskRunService {
         return runs.stream().map(AiTaskRun::getId).collect(Collectors.toList());
     }
 
+    @Override
+    public int countRunningByUser(Long userId) {
+        if (userId == null) {
+            return 0;
+        }
+        Long count = aiTaskRunMapper.selectCount(new LambdaQueryWrapper<AiTaskRun>()
+                .eq(AiTaskRun::getUserId, userId)
+                .eq(AiTaskRun::getStatus, "RUNNING"));
+        return count == null ? 0 : count.intValue();
+    }
+
     private AiTask getOwnedTask(Long id) {
         AiTask task = aiTaskMapper.selectById(id);
         if (task == null) {

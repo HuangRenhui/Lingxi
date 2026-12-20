@@ -14,7 +14,10 @@ import com.lingxi.security.TokenBlacklistService;
 import com.lingxi.service.AuthService;
 import com.lingxi.service.EmailCodeService;
 import com.lingxi.service.ReferralService;
+import com.lingxi.service.SystemSettingService;
+import com.lingxi.service.WalletService;
 import com.lingxi.vo.LoginVO;
+import com.lingxi.vo.SystemSettingVO;
 import com.lingxi.vo.TokenRefreshVO;
 import com.lingxi.vo.UserVO;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -25,6 +28,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.math.BigDecimal;
 import java.util.Locale;
 
 /**
@@ -40,6 +44,8 @@ public class AuthServiceImpl implements AuthService {
     private final TokenBlacklistService tokenBlacklistService;
     private final EmailCodeService emailCodeService;
     private final ReferralService referralService;
+    private final SystemSettingService systemSettingService;
+    private final WalletService walletService;
 
     public AuthServiceImpl(SysUserMapper sysUserMapper,
                            PasswordEncoder passwordEncoder,
@@ -47,7 +53,9 @@ public class AuthServiceImpl implements AuthService {
                            LoginAttemptService loginAttemptService,
                            TokenBlacklistService tokenBlacklistService,
                            EmailCodeService emailCodeService,
-                           ReferralService referralService) {
+                           ReferralService referralService,
+                           SystemSettingService systemSettingService,
+                           WalletService walletService) {
         this.sysUserMapper = sysUserMapper;
         this.passwordEncoder = passwordEncoder;
         this.jwtTokenProvider = jwtTokenProvider;
@@ -55,6 +63,8 @@ public class AuthServiceImpl implements AuthService {
         this.tokenBlacklistService = tokenBlacklistService;
         this.emailCodeService = emailCodeService;
         this.referralService = referralService;
+        this.systemSettingService = systemSettingService;
+        this.walletService = walletService;
     }
 
     @Override
@@ -85,6 +95,11 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public LoginVO register(RegisterRequest request) {
+        // 注册开关来自运行时配置；配置未就绪（null）时保持放行，避免设置表故障阻断注册。
+        SystemSettingVO settings = systemSettingService.getRuntime();
+        if (settings != null && !settings.isAllowRegister()) {
+            throw new BusinessException(ResultCode.REGISTRATION_DISABLED);
+        }
         String email = request.getEmail().trim();
         String username = email.toLowerCase(Locale.ROOT);
         emailCodeService.verify(email, request.getCode());
@@ -103,6 +118,13 @@ public class AuthServiceImpl implements AuthService {
         user.setRole("USER");
         user.setStatus(1);
         sysUserMapper.insert(user);
+        // 新用户赠送积分：按运行时配置的 defaultCredits 入账， bizNo 以用户 ID 幂等，
+        // 重复注册回调不会重复发放；额度为 0 或配置未就绪时不产生流水。
+        if (settings != null && settings.getDefaultCredits() > 0) {
+            walletService.ensureAccount(user.getId());
+            walletService.credit(user.getId(), BigDecimal.valueOf(settings.getDefaultCredits()),
+                    "REWARD", "注册赠送积分", "REGISTER-CREDITS-" + user.getId());
+        }
         // 邀请码非法时静默跳过，不影响注册主流程
         referralService.bindOnRegister(user.getId(), request.getInviteCode(), request.getChannel());
         return buildLoginVO(user);

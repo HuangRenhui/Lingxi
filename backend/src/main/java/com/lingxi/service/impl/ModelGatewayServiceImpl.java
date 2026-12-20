@@ -76,19 +76,48 @@ public class ModelGatewayServiceImpl implements ModelGatewayService {
     private final WalletService walletService;
     private final UsageRecordMapper usageRecordMapper;
     private final ChannelKeyCipher channelKeyCipher;
+    private final ChannelRateLimiter channelRateLimiter;
 
     @Override
     public ChatCompletionVO complete(ChatRequest request) {
         CallContext context = prepare(request);
+        // 渠道限流：RPM 或并发达上限时快速失败，不占用网关配额；
+        // release 放在 finally，保证异常路径同样释放并发名额。
+        if (!channelRateLimiter.acquire(context.channel)) {
+            throw new BusinessException(ResultCode.MODEL_NOT_AVAILABLE);
+        }
         AtomicBoolean recorded = new AtomicBoolean(false);
         long started = System.currentTimeMillis();
         try {
             String payload = buildPayload(request, context.channel.getModel(), false);
-            HttpResponse<String> response = httpClient.send(
-                    buildHttpRequest(context.channel, payload),
-                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            int status = response.statusCode();
-            if (!isSuccess(status)) {
+            HttpRequest httpRequest = buildHttpRequest(context.channel, payload);
+            int retries = channelRateLimiter.resolveRetries(context.channel);
+            HttpResponse<String> response = null;
+            int status = 0;
+            // 仅对「上游 HTTP 失败」与「网络异常」重试，业务异常（余额不足、幂等冲突等）立即抛出；
+            // 重试期间未发生扣费与落库，最终成功才扣费一次，失败只记录一条失败用量。
+            for (int attempt = 0; attempt <= retries; attempt++) {
+                try {
+                    response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                    status = response.statusCode();
+                    if (isSuccess(status)) {
+                        break;
+                    }
+                    log.debug("上游返回 HTTP {}, 尝试重试 {}/{}, requestId={}",
+                            status, attempt, retries, context.requestId);
+                } catch (IOException ex) {
+                    if (attempt >= retries) {
+                        log.warn("模型网关非流式调用失败: requestId={}", context.requestId, ex);
+                        recordFailure(context, 502, elapsed(started), new UsageTokens(),
+                                ex.getClass().getSimpleName(), recorded);
+                        throw new BusinessException(ResultCode.MODEL_GATEWAY_FAILED);
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new BusinessException(ResultCode.MODEL_GATEWAY_FAILED);
+                }
+            }
+            if (response == null || !isSuccess(status)) {
                 recordFailure(context, status, elapsed(started), new UsageTokens(),
                         "上游返回 HTTP " + status, recorded);
                 throw new BusinessException(ResultCode.MODEL_GATEWAY_FAILED);
@@ -114,7 +143,7 @@ public class ModelGatewayServiceImpl implements ModelGatewayService {
             result.setDurationMs(elapsed(started));
             return result;
         } catch (BusinessException ex) {
-            recordFailure(context, ResultCode.MODEL_GATEWAY_FAILED.getCode(), elapsed(started),
+            recordFailure(context, ex.getCode(), elapsed(started),
                     new UsageTokens(), ex.getMessage(), recorded);
             throw ex;
         } catch (Exception ex) {
@@ -122,6 +151,8 @@ public class ModelGatewayServiceImpl implements ModelGatewayService {
             recordFailure(context, 502, elapsed(started), new UsageTokens(),
                     ex.getClass().getSimpleName(), recorded);
             throw new BusinessException(ResultCode.MODEL_GATEWAY_FAILED);
+        } finally {
+            channelRateLimiter.release(context.channel == null ? null : context.channel.getId());
         }
     }
 
@@ -142,6 +173,11 @@ public class ModelGatewayServiceImpl implements ModelGatewayService {
     @Override
     public SseEmitter stream(ChatRequest request) {
         CallContext context = prepare(request);
+        // 流式同样受限流约束；名额在 whenComplete 结束时释放（覆盖成功、失败、断开各路径）。
+        // 流式不做上游重试：一旦推送 delta 后重试会向客户端重复吐字，语义不安全；重试仅在非流式链路生效。
+        if (!channelRateLimiter.acquire(context.channel)) {
+            throw new BusinessException(ResultCode.MODEL_NOT_AVAILABLE);
+        }
         SseEmitter emitter = new SseEmitter(Duration.ofMinutes(5).toMillis());
         AtomicBoolean recorded = new AtomicBoolean(false);
         AtomicReference<UsageTokens> tokensRef = new AtomicReference<>(new UsageTokens());
@@ -241,13 +277,18 @@ public class ModelGatewayServiceImpl implements ModelGatewayService {
                             } else {
                                 completeWithError(emitter, ResultCode.MODEL_GATEWAY_FAILED);
                             }
+                        } finally {
+                            // 覆盖成功、上游失败与 HTTP 失败提前 return 的全部路径，避免并发名额泄漏。
+                            channelRateLimiter.release(context.channel == null ? null : context.channel.getId());
                         }
                     });
             upstreamRef.set(upstream);
         } catch (BusinessException ex) {
+            channelRateLimiter.release(context.channel == null ? null : context.channel.getId());
             recordFailure(context, ex.getCode(), elapsed(started), new UsageTokens(), ex.getMessage(), recorded);
             throw ex;
         } catch (Exception ex) {
+            channelRateLimiter.release(context.channel == null ? null : context.channel.getId());
             log.warn("模型网关流式调用启动失败: requestId={}", context.requestId, ex);
             recordFailure(context, 502, elapsed(started), new UsageTokens(),
                     ex.getClass().getSimpleName(), recorded);

@@ -30,6 +30,8 @@ public enum ResultCode {
     ACCOUNT_DISABLED(2002, "账号已被禁用"),
     USER_NOT_FOUND(2003, "用户不存在"),
     LOGIN_LOCKED(2004, "登录失败次数过多，请 5 分钟后再试"),
+    REGISTRATION_DISABLED(2005, "注册暂未开放"),
+    MAINTENANCE_MODE(2006, "系统维护中，请稍后再试"),
 
     /* 无人值守 Agent：7001-7099 */
     TASK_NOT_FOUND(7001, "定时任务不存在"),

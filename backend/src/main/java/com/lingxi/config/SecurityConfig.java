@@ -1,6 +1,7 @@
 package com.lingxi.config;
 
 import com.lingxi.security.JwtAuthenticationFilter;
+import com.lingxi.security.MaintenanceFilter;
 import com.lingxi.security.RestAccessDeniedHandler;
 import com.lingxi.security.RestAuthenticationEntryPoint;
 import org.springframework.beans.factory.annotation.Value;
@@ -60,16 +61,19 @@ public class SecurityConfig {
             Collections.unmodifiableList(Arrays.asList("http://localhost:5173", "http://127.0.0.1:5173"));
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final MaintenanceFilter maintenanceFilter;
     private final RestAuthenticationEntryPoint authenticationEntryPoint;
     private final RestAccessDeniedHandler accessDeniedHandler;
     private final List<String> allowedOrigins;
 
     public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter,
+                          MaintenanceFilter maintenanceFilter,
                           RestAuthenticationEntryPoint authenticationEntryPoint,
                           RestAccessDeniedHandler accessDeniedHandler,
                           @Value("${lingxi.cors.allowed-origins:http://localhost:5173,http://127.0.0.1:5173}")
                           List<String> allowedOrigins) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+        this.maintenanceFilter = maintenanceFilter;
         this.authenticationEntryPoint = authenticationEntryPoint;
         this.accessDeniedHandler = accessDeniedHandler;
         this.allowedOrigins = allowedOrigins;
@@ -110,7 +114,9 @@ public class SecurityConfig {
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler))
                 // JWT 过滤器需早于用户名密码过滤器执行，以便后续的认证判断能直接读取到 SecurityContext。
-                .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
+                .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+                // 维护模式过滤器放在 JWT 之后，才能读取到角色判断是否放行管理员。
+                .addFilterAfter(maintenanceFilter, JwtAuthenticationFilter.class);
         return http.build();
     }
 

@@ -31,7 +31,8 @@ import java.util.stream.Collectors;
 /**
  * 管理端系统设置实现。
  *
- * <p>配置以键值对落库，读写均归一化为强类型视图；运行时策略生效由后续迭代接入。</p>
+ * <p>配置以键值对落库，读写均归一化为强类型视图；运行时策略通过 {@link #getRuntime()} 提供给业务链路，
+ * 带短时缓存，保存后失效。</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -48,12 +49,45 @@ public class SystemSettingServiceImpl implements SystemSettingService {
     private static final Set<String> TIMEZONES = new HashSet<>(Arrays.asList(
             "Asia/Shanghai", "UTC", "America/Los_Angeles", "Europe/London"));
 
+    /** 运行时策略缓存有效期：5 秒。配置变更通过 {@link #save} 主动失效，缓存仅用于摊薄读库压力。 */
+    private static final long RUNTIME_CACHE_TTL_MS = 5_000L;
+
     private final SystemSettingMapper settingMapper;
+
+    private volatile CachedRuntime cachedRuntime;
 
     @Override
     @Transactional(readOnly = true)
     public SystemSettingVO get() {
         requireAdmin();
+        return loadSettings();
+    }
+
+    @Override
+    public SystemSettingVO getRuntime() {
+        CachedRuntime snapshot = cachedRuntime;
+        long now = System.currentTimeMillis();
+        if (snapshot != null && now - snapshot.cachedAt < RUNTIME_CACHE_TTL_MS) {
+            return snapshot.value;
+        }
+        synchronized (this) {
+            snapshot = cachedRuntime;
+            if (snapshot != null && System.currentTimeMillis() - snapshot.cachedAt < RUNTIME_CACHE_TTL_MS) {
+                return snapshot.value;
+            }
+            SystemSettingVO value;
+            try {
+                value = loadSettings();
+            } catch (RuntimeException ex) {
+                // 配置查询异常时放行业务链路：缓存未就绪按「无限制」处理，避免设置表故障拖垮登录/网关。
+                return null;
+            }
+            cachedRuntime = new CachedRuntime(value, System.currentTimeMillis());
+            return value;
+        }
+    }
+
+    private SystemSettingVO loadSettings() {
         List<SystemSetting> rows = settingMapper.selectList(null);
         Map<String, SystemSetting> byKey = rows == null ? Collections.emptyMap() : rows.stream()
                 .filter(row -> StringUtils.hasText(row.getSettingKey()))
@@ -108,6 +142,8 @@ public class SystemSettingServiceImpl implements SystemSettingService {
                 settingMapper.updateById(row);
             }
         }
+        // 配置变更后立即失效运行时缓存，避免旧策略继续生效一个 TTL 周期。
+        cachedRuntime = null;
         return get();
     }
 
@@ -169,6 +205,16 @@ public class SystemSettingServiceImpl implements SystemSettingService {
     private void requireAdmin() {
         if (!"ADMIN".equals(SecurityUtils.getLoginUser().getRole())) {
             throw new BusinessException(ResultCode.ADMIN_REQUIRED);
+        }
+    }
+
+    private static final class CachedRuntime {
+        private final SystemSettingVO value;
+        private final long cachedAt;
+
+        private CachedRuntime(SystemSettingVO value, long cachedAt) {
+            this.value = value;
+            this.cachedAt = cachedAt;
         }
     }
 

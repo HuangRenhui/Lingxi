@@ -17,6 +17,8 @@ import com.lingxi.mapper.UserDeviceMapper;
 import com.lingxi.security.SecurityUtils;
 import com.lingxi.service.AgentTaskService;
 import com.lingxi.service.SensitiveWordService;
+import com.lingxi.service.SystemSettingService;
+import com.lingxi.vo.SystemSettingVO;
 import com.lingxi.vo.TaskVO;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -60,17 +62,20 @@ public class AgentTaskServiceImpl implements AgentTaskService {
     private final SensitiveWordService sensitiveWordService;
     private final SysUserMapper sysUserMapper;
     private final AiTaskRunMapper aiTaskRunMapper;
+    private final SystemSettingService systemSettingService;
 
     public AgentTaskServiceImpl(AiTaskMapper aiTaskMapper,
                                 UserDeviceMapper userDeviceMapper,
                                 SensitiveWordService sensitiveWordService,
                                 SysUserMapper sysUserMapper,
-                                AiTaskRunMapper aiTaskRunMapper) {
+                                AiTaskRunMapper aiTaskRunMapper,
+                                SystemSettingService systemSettingService) {
         this.aiTaskMapper = aiTaskMapper;
         this.userDeviceMapper = userDeviceMapper;
         this.sensitiveWordService = sensitiveWordService;
         this.sysUserMapper = sysUserMapper;
         this.aiTaskRunMapper = aiTaskRunMapper;
+        this.systemSettingService = systemSettingService;
     }
 
     @Override
@@ -106,17 +111,23 @@ public class AgentTaskServiceImpl implements AgentTaskService {
         task.setPromptTemplate(request.getPromptTemplate());
         task.setModel(request.getModel());
         // 可选字段统一在这里补默认值，保证后续调度器读取任务时字段完整；
+        // 未显式传入的时区/最大轮次取系统设置的运行时默认值，配置未就绪时回退内置值；
         // 补值后仍会经过 validate 校验，非法组合不会被保存。
+        SystemSettingVO settings = systemSettingService.getRuntime();
+        String defaultTimezone = settings != null && StringUtils.hasText(settings.getDefaultTimezone())
+                ? settings.getDefaultTimezone() : "Asia/Shanghai";
+        int defaultMaxRounds = settings != null && settings.getMaxRounds() > 0
+                ? settings.getMaxRounds() : 50;
         task.setRunLocation(defaultIfBlank(request.getRunLocation(), "CLOUD"));
         task.setDeviceId("LOCAL".equals(task.getRunLocation()) ? request.getDeviceId() : null);
-        task.setTimezone(defaultIfBlank(request.getTimezone(), "Asia/Shanghai"));
+        task.setTimezone(defaultIfBlank(request.getTimezone(), defaultTimezone));
         task.setScheduleType(defaultIfBlank(request.getScheduleType(), "DAILY"));
         task.setCronExpr(request.getCronExpr());
         task.setIntervalMinutes(request.getIntervalMinutes() == null ? 60 : request.getIntervalMinutes());
         task.setExecuteTime(defaultIfBlank(request.getExecuteTime(), "09:00"));
         task.setWeekDays(request.getWeekDays());
         task.setJitterSeconds(request.getJitterSeconds() == null ? 0 : request.getJitterSeconds());
-        task.setMaxRounds(request.getMaxRounds() == null ? 50 : request.getMaxRounds());
+        task.setMaxRounds(request.getMaxRounds() == null ? defaultMaxRounds : request.getMaxRounds());
         task.setStatus("ENABLED");
         task.setRunCount(0L);
         task.setDeleted(0);

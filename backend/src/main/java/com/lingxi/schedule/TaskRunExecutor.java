@@ -7,10 +7,12 @@ import com.lingxi.dto.ChatRequest;
 import com.lingxi.entity.AiTask;
 import com.lingxi.entity.AiTaskRun;
 import com.lingxi.service.ModelGatewayService;
+import com.lingxi.service.SystemSettingService;
 import com.lingxi.service.TaskRunService;
 import com.lingxi.service.impl.DevicePairService;
 import com.lingxi.service.TaskToolAuthService;
 import com.lingxi.vo.ChatCompletionVO;
+import com.lingxi.vo.SystemSettingVO;
 import com.lingxi.vo.TaskRunVO;
 import com.lingxi.vo.TaskToolAuthVO;
 import lombok.RequiredArgsConstructor;
@@ -39,6 +41,7 @@ public class TaskRunExecutor {
     private final TaskToolAuthService taskToolAuthService;
     private final DevicePairService devicePairService;
     private final ModelGatewayService modelGatewayService;
+    private final SystemSettingService systemSettingService;
 
     @Value("${lingxi.scheduler.run-stale-minutes:10}")
     private int staleMinutes;
@@ -69,6 +72,17 @@ public class TaskRunExecutor {
     }
 
     private void execute(Long runId) {
+        // 单用户并发上限：抢占前先统计该用户正在运行的实例数，达到上限则保持 PENDING，
+        // 留待下一轮调度重试，避免同一用户大量任务同时占用模型网关配额。
+        AiTaskRun pending = taskRunService.getEntity(runId);
+        SystemSettingVO settings = systemSettingService.getRuntime();
+        int maxConcurrent = settings == null || settings.getMaxConcurrent() <= 0
+                ? 3 : settings.getMaxConcurrent();
+        if (taskRunService.countRunningByUser(pending.getUserId()) >= maxConcurrent) {
+            log.debug("单用户并发已达上限，推迟执行, runId={}, userId={}, limit={}",
+                    runId, pending.getUserId(), maxConcurrent);
+            return;
+        }
         if (!taskRunService.claim(runId)) {
             return;
         }
