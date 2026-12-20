@@ -11,7 +11,6 @@ import java.io.Serializable;
  */
 @Data
 @NoArgsConstructor
-@AllArgsConstructor
 public class LoginUser implements Serializable {
 
     private static final long serialVersionUID = 1L;
@@ -21,4 +20,20 @@ public class LoginUser implements Serializable {
     private String username;
 
     private String role;
+
+    /** 当前会话唯一标识（JWT jti）；老令牌为 null。 */
+    private String jti;
+
+    public LoginUser(Long id, String username, String role) {
+        this.id = id;
+        this.username = username;
+        this.role = role;
+    }
+
+    public LoginUser(Long id, String username, String role, String jti) {
+        this.id = id;
+        this.username = username;
+        this.role = role;
+        this.jti = jti;
+    }
 }

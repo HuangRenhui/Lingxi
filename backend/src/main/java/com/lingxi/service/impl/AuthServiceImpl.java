@@ -15,10 +15,12 @@ import com.lingxi.service.AuthService;
 import com.lingxi.service.EmailCodeService;
 import com.lingxi.service.ReferralService;
 import com.lingxi.service.SystemSettingService;
+import com.lingxi.service.UserSessionService;
 import com.lingxi.service.WalletService;
 import com.lingxi.vo.LoginVO;
 import com.lingxi.vo.SystemSettingVO;
 import com.lingxi.vo.TokenRefreshVO;
+import com.lingxi.vo.UserSessionVO;
 import com.lingxi.vo.UserVO;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import io.jsonwebtoken.Claims;
@@ -29,6 +31,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -46,6 +49,7 @@ public class AuthServiceImpl implements AuthService {
     private final ReferralService referralService;
     private final SystemSettingService systemSettingService;
     private final WalletService walletService;
+    private final UserSessionService userSessionService;
 
     public AuthServiceImpl(SysUserMapper sysUserMapper,
                            PasswordEncoder passwordEncoder,
@@ -55,7 +59,8 @@ public class AuthServiceImpl implements AuthService {
                            EmailCodeService emailCodeService,
                            ReferralService referralService,
                            SystemSettingService systemSettingService,
-                           WalletService walletService) {
+                           WalletService walletService,
+                           UserSessionService userSessionService) {
         this.sysUserMapper = sysUserMapper;
         this.passwordEncoder = passwordEncoder;
         this.jwtTokenProvider = jwtTokenProvider;
@@ -65,6 +70,7 @@ public class AuthServiceImpl implements AuthService {
         this.referralService = referralService;
         this.systemSettingService = systemSettingService;
         this.walletService = walletService;
+        this.userSessionService = userSessionService;
     }
 
     @Override
@@ -142,6 +148,26 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
+    public List<UserSessionVO> listMySessions() {
+        LoginUser loginUser = SecurityUtils.getLoginUser();
+        return userSessionService.listByUser(loginUser.getId(), loginUser.getJti());
+    }
+
+    @Override
+    public void deleteMySession(String jti) {
+        LoginUser loginUser = SecurityUtils.getLoginUser();
+        if (!StringUtils.hasText(jti)) {
+            return;
+        }
+        // 只能下线属于自己的会话：先确认 jti 出现在本人会话列表中。
+        boolean owned = userSessionService.listByUser(loginUser.getId(), null).stream()
+                .anyMatch(session -> jti.equals(session.getJti()));
+        if (owned) {
+            userSessionService.remove(jti);
+        }
+    }
+
+    @Override
     public TokenRefreshVO refresh(String token) {
         if (!StringUtils.hasText(token)) {
             throw new BusinessException(ResultCode.UNAUTHORIZED);
@@ -172,15 +198,26 @@ public class AuthServiceImpl implements AuthService {
         if (current == null || current.getStatus() == null || current.getStatus() != 1) {
             throw new BusinessException(ResultCode.UNAUTHORIZED);
         }
+        // 会话已被下线时不允许刷新：否则单会话下线后可用旧令牌刷新出仍被过滤器拒绝的新令牌。
+        String jti = jwtTokenProvider.sessionId(claims);
+        if (!userSessionService.exists(jti)) {
+            throw new BusinessException(ResultCode.UNAUTHORIZED);
+        }
         // 旧令牌按剩余有效期加入黑名单，签发新令牌后立即失效。
         tokenBlacklistService.blacklist(token, remainingSeconds(claims));
+        // 保留原 jti 与会话起始时间，续期会话，保证「同一会话」跨刷新一致，绝对上限仍生效。
+        long sessionStart = jwtTokenProvider.sessionStartSeconds(claims);
         String newToken = jwtTokenProvider.generateToken(
                 current.getId(),
                 // 角色/用户名以数据库为准，避免使用旧令牌里的历史声明
                 current.getUsername(),
                 current.getRole(),
-                // 透传会话起始时间，保证绝对上限跨刷新依然生效
-                jwtTokenProvider.sessionStartSeconds(claims));
+                sessionStart,
+                jti);
+        if (StringUtils.hasText(jti)) {
+            long expiresAt = System.currentTimeMillis() / 1000L + jwtTokenProvider.getExpireMinutes() * 60L;
+            userSessionService.renew(jti, expiresAt);
+        }
 
         TokenRefreshVO vo = new TokenRefreshVO();
         vo.setToken(newToken);
@@ -198,6 +235,8 @@ public class AuthServiceImpl implements AuthService {
         try {
             Claims claims = jwtTokenProvider.parseToken(token);
             tokenBlacklistService.blacklist(token, remainingSeconds(claims));
+            // 注销即下线当前会话；老令牌无 jti 时 remove 内部直接返回。
+            userSessionService.remove(jwtTokenProvider.sessionId(claims));
         } catch (JwtException | IllegalArgumentException ex) {
             // 令牌非法或已过期：注销幂等成功，不再额外报错。
         }
@@ -212,11 +251,16 @@ public class AuthServiceImpl implements AuthService {
 
     private LoginVO buildLoginVO(SysUser user) {
         LoginVO vo = new LoginVO();
-        // Token 中只携带 id/username/role，敏感字段（密码等）不会进入 JWT。
-        vo.setToken(jwtTokenProvider.generateToken(user.getId(), user.getUsername(), user.getRole()));
+        // 每次登录生成独立会话标识，写入 JWT 并注册到 Redis，支持多端会话管理与单个下线。
+        String jti = java.util.UUID.randomUUID().toString().replace("-", "");
+        long issuedAt = System.currentTimeMillis() / 1000L;
+        long expiresAt = issuedAt + jwtTokenProvider.getExpireMinutes() * 60L;
+        vo.setToken(jwtTokenProvider.generateToken(
+                user.getId(), user.getUsername(), user.getRole(), issuedAt, jti));
         vo.setTokenType("Bearer");
         vo.setExpiresIn(jwtTokenProvider.getExpireMinutes());
         vo.setUser(toUserVO(user));
+        userSessionService.register(jti, user.getId(), null, null, null, issuedAt, expiresAt);
         return vo;
     }
 

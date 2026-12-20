@@ -11,6 +11,7 @@ import com.lingxi.entity.UserDevice;
 import com.lingxi.mapper.UserDeviceMapper;
 import com.lingxi.security.SecurityUtils;
 import com.lingxi.service.UserDeviceService;
+import com.lingxi.service.UserSessionService;
 import com.lingxi.vo.DeviceVO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -32,6 +33,7 @@ public class UserDeviceServiceImpl implements UserDeviceService {
     private static final int MAX_DEVICE_COUNT = 20;
 
     private final UserDeviceMapper userDeviceMapper;
+    private final UserSessionService userSessionService;
 
     @Override
     public List<DeviceVO> listMine(int page, int size) {
@@ -93,6 +95,10 @@ public class UserDeviceServiceImpl implements UserDeviceService {
     public void delete(Long id) {
         UserDevice device = getOwnedDevice(id);
         userDeviceMapper.deleteById(id);
+        // 设备下线同步下线其登录会话，使旧令牌立即失效（老设备无 sessionId 时跳过）
+        if (device.getSessionId() != null && !device.getSessionId().isEmpty()) {
+            userSessionService.remove(device.getSessionId());
+        }
         // 删除的是当前设备时，把最近活跃的剩余设备提升为当前设备
         if (Integer.valueOf(1).equals(device.getCurrentFlag())) {
             promoteCurrentDevice(device.getUserId(), List.of(id));
@@ -114,6 +120,12 @@ public class UserDeviceServiceImpl implements UserDeviceService {
             throw new BusinessException(ResultCode.DEVICE_NOT_OWNED);
         }
         userDeviceMapper.deleteBatchIds(uniqueIds);
+        // 批量下线同步下线各设备对应的会话
+        for (UserDevice device : devices) {
+            if (device.getSessionId() != null && !device.getSessionId().isEmpty()) {
+                userSessionService.remove(device.getSessionId());
+            }
+        }
         // 批量中包含当前设备时，把最近活跃的剩余设备提升为当前设备
         if (devices.stream().anyMatch(item -> Integer.valueOf(1).equals(item.getCurrentFlag()))) {
             promoteCurrentDevice(userId, uniqueIds);
@@ -162,6 +174,7 @@ public class UserDeviceServiceImpl implements UserDeviceService {
         vo.setIp(device.getIp());
         vo.setLocation(device.getLocation());
         vo.setCurrentFlag(device.getCurrentFlag());
+        vo.setSessionId(device.getSessionId());
         vo.setLastActiveAt(device.getLastActiveAt());
         vo.setCreatedAt(device.getCreatedAt());
         return vo;

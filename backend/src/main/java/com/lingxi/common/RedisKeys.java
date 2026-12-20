@@ -19,6 +19,12 @@ public final class RedisKeys {
     /** 用户令牌失效时间点（秒）：改密/禁用/删除后，早于该时间签发的令牌一律失效。 */
     public static final String USER_TOKEN_INVALID_BEFORE = PREFIX + "auth:user:token-invalid-before:";
 
+    /** 会话详情（key 形如 auth:session:{jti}，value 为会话元数据，TTL 随令牌有效期）。 */
+    public static final String AUTH_SESSION = PREFIX + "auth:session:";
+
+    /** 用户会话索引（Set，成员为 jti），用于会话列表与强制下线批量删除。 */
+    public static final String USER_SESSIONS = PREFIX + "auth:user:sessions:";
+
     /** 支付回调 nonce 去重（key 形如 pay:callback:nonce:{nonce}）。 */
     public static final String PAY_CALLBACK_NONCE = PREFIX + "pay:callback:nonce:";
 
@@ -45,6 +51,14 @@ public final class RedisKeys {
 
     public static String userTokenInvalidBefore(Long userId) {
         return USER_TOKEN_INVALID_BEFORE + userId;
+    }
+
+    public static String authSession(String jti) {
+        return AUTH_SESSION + jti;
+    }
+
+    public static String userSessions(Long userId) {
+        return USER_SESSIONS + userId;
     }
 
     public static String payCallbackNonce(String nonce) {

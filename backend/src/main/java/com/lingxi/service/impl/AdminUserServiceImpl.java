@@ -14,7 +14,9 @@ import com.lingxi.security.LoginUser;
 import com.lingxi.security.SecurityUtils;
 import com.lingxi.security.TokenBlacklistService;
 import com.lingxi.service.AdminUserService;
+import com.lingxi.service.UserSessionService;
 import com.lingxi.vo.AdminUserVO;
+import com.lingxi.vo.UserSessionVO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -37,6 +39,7 @@ public class AdminUserServiceImpl implements AdminUserService {
     private final PasswordEncoder passwordEncoder;
     private final TokenBlacklistService tokenBlacklistService;
     private final JwtTokenProvider jwtTokenProvider;
+    private final UserSessionService userSessionService;
 
     @Override
     public PageResult<AdminUserVO> list(int page, int size, String keyword) {
@@ -157,6 +160,27 @@ public class AdminUserServiceImpl implements AdminUserService {
         getUser(id);
         sysUserMapper.deleteById(id);
         revokeTokens(id);
+        userSessionService.removeAll(id);
+    }
+
+    @Override
+    public void forceLogout(Long id) {
+        requireAdmin();
+        // 不允许管理员强制下线自己，避免误操作把自己锁在后台之外。
+        if (id.equals(SecurityUtils.getUserId())) {
+            throw new BusinessException(ResultCode.SELF_OPERATION_FORBIDDEN);
+        }
+        getUser(id);
+        // 凭据失效时间点 + 删除全部在线会话，双保险：存量令牌与会话索引一并失效。
+        revokeTokens(id);
+        userSessionService.removeAll(id);
+    }
+
+    @Override
+    public List<UserSessionVO> listSessions(Long id) {
+        requireAdmin();
+        getUser(id);
+        return userSessionService.listByUser(id, null);
     }
 
     /**

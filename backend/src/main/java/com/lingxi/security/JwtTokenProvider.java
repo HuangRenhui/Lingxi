@@ -1,6 +1,7 @@
 package com.lingxi.security;
 
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtBuilder;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.SignatureAlgorithm;
 import io.jsonwebtoken.security.Keys;
@@ -49,7 +50,8 @@ public class JwtTokenProvider {
     }
 
     public String generateToken(Long userId, String username, String role) {
-        return generateToken(userId, username, role, System.currentTimeMillis() / 1000L);
+        return generateToken(userId, username, role,
+                System.currentTimeMillis() / 1000L, java.util.UUID.randomUUID().toString().replace("-", ""));
     }
 
     /**
@@ -59,18 +61,32 @@ public class JwtTokenProvider {
      *                            否则「无限刷新」会让令牌永久有效。
      */
     public String generateToken(Long userId, String username, String role, long sessionStartSeconds) {
+        // 兼容旧调用：未指定 jti 时生成新会话标识。
+        return generateToken(userId, username, role, sessionStartSeconds,
+                java.util.UUID.randomUUID().toString().replace("-", ""));
+    }
+
+    /** 签发令牌并绑定会话唯一标识（jti）。 */
+    public String generateToken(Long userId, String username, String role, long sessionStartSeconds, String jti) {
         Date now = new Date();
         Date expiry = new Date(now.getTime() + expireMinutes * 60_000L);
         // subject 使用用户 ID 作为唯一标识；用户名和角色放入自定义 claim，减少鉴权时的数据库查询。
-        return Jwts.builder()
+        JwtBuilder builder = Jwts.builder()
                 .setSubject(String.valueOf(userId))
                 .claim("username", username)
                 .claim("role", role)
                 .claim(CLAIM_SESSION_START, sessionStartSeconds)
                 .setIssuedAt(now)
-                .setExpiration(expiry)
-                .signWith(secretKey, SignatureAlgorithm.HS256)
-                .compact();
+                .setExpiration(expiry);
+        if (org.springframework.util.StringUtils.hasText(jti)) {
+            builder.setId(jti);
+        }
+        return builder.signWith(secretKey, SignatureAlgorithm.HS256).compact();
+    }
+
+    /** 会话唯一标识（jti）；老令牌无该字段时返回 null，调用方应放行以保持兼容。 */
+    public String sessionId(Claims claims) {
+        return claims == null ? null : claims.getId();
     }
 
     /**

@@ -490,3 +490,19 @@ SET @lingxi_ddl = (
 PREPARE lingxi_upgrade_stmt FROM @lingxi_ddl;
 EXECUTE lingxi_upgrade_stmt;
 DEALLOCATE PREPARE lingxi_upgrade_stmt;
+
+-- ---------------------------------------------------------------------------
+-- Q. 登录设备表增加 session_id（仅当列不存在时添加，可重复执行）
+-- ---------------------------------------------------------------------------
+SET @lingxi_ddl = (
+    SELECT IF(COUNT(*) = 0,
+        'ALTER TABLE user_device ADD COLUMN session_id VARCHAR(64) DEFAULT NULL COMMENT ''登录会话标识（JWT jti）'' AFTER current_flag',
+        'SELECT 1')
+    FROM information_schema.columns
+    WHERE table_schema = DATABASE()
+      AND table_name = 'user_device'
+      AND column_name = 'session_id'
+);
+PREPARE lingxi_upgrade_stmt FROM @lingxi_ddl;
+EXECUTE lingxi_upgrade_stmt;
+DEALLOCATE PREPARE lingxi_upgrade_stmt;

@@ -87,7 +87,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 // 不会因一次抖动把全站在线用户同时踢下线。
                 Long userId = Long.valueOf(claims.getSubject());
                 TokenBlacklistService.TokenState tokenState =
-                        tokenBlacklistService.check(token, userId, claims.getIssuedAt());
+                        tokenBlacklistService.check(token, userId, claims.getIssuedAt(), jwtTokenProvider.sessionId(claims));
                 if (tokenState == TokenBlacklistService.TokenState.INVALID) {
                     // 已注销，或改密/禁用/删除前签发的令牌：一律视作未认证
                     log.warn("JWT rejected: revoked or issued before credential invalidation, user {}", userId);
@@ -125,6 +125,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             SecurityContextHolder.clearContext();
             return;
         }
+        // 附带会话标识，供「我的会话」「下线指定会话」识别当前会话。
+        // 注意 loadUser 返回的是缓存对象，这里必须复制，避免把本次请求的 jti 写进共享缓存造成会话串味。
+        loginUser = new LoginUser(loginUser.getId(), loginUser.getUsername(), loginUser.getRole(),
+                jwtTokenProvider.sessionId(claims));
         UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
                 loginUser, null,
                 // 角色统一加 ROLE_ 前缀，便于后续使用 hasRole('ADMIN') 之类的表达式。

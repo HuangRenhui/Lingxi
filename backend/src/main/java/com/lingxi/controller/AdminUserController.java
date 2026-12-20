@@ -6,6 +6,7 @@ import com.lingxi.dto.AdminUserCreateRequest;
 import com.lingxi.dto.AdminUserUpdateRequest;
 import com.lingxi.service.AdminUserService;
 import com.lingxi.vo.AdminUserVO;
+import com.lingxi.vo.UserSessionVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -82,5 +83,24 @@ public class AdminUserController {
     public Result<Void> delete(@PathVariable Long id) {
         adminUserService.delete(id);
         return Result.success();
+    }
+
+    /**
+     * 强制下线用户全部会话。
+     */
+    @PostMapping("/{id}/force-logout")
+    @Operation(summary = "强制下线用户全部会话")
+    public Result<Void> forceLogout(@PathVariable Long id) {
+        adminUserService.forceLogout(id);
+        return Result.success();
+    }
+
+    /**
+     * 用户的在线会话列表。
+     */
+    @GetMapping("/{id}/sessions")
+    @Operation(summary = "用户在线会话列表")
+    public Result<List<UserSessionVO>> sessions(@PathVariable Long id) {
+        return Result.success(adminUserService.listSessions(id));
     }
 }

@@ -4,7 +4,10 @@ import com.lingxi.dto.LoginRequest;
 import com.lingxi.dto.RegisterRequest;
 import com.lingxi.vo.LoginVO;
 import com.lingxi.vo.TokenRefreshVO;
+import com.lingxi.vo.UserSessionVO;
 import com.lingxi.vo.UserVO;
+
+import java.util.List;
 
 /**
  * 认证服务（B1）。
@@ -29,4 +32,10 @@ public interface AuthService {
      * 注销：将当前令牌加入黑名单；令牌缺失或已过期时直接忽略。
      */
     void logout(String token);
+
+    /** 当前登录用户的在线会话列表。 */
+    List<UserSessionVO> listMySessions();
+
+    /** 下线当前用户的一个会话；jti 不属于当前用户时不做任何操作。 */
+    void deleteMySession(String jti);
 }

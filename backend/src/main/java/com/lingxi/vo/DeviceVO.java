@@ -30,6 +30,9 @@ public class DeviceVO implements Serializable {
     /** 是否当前设备：1 是，0 否 */
     private Integer currentFlag;
 
+    /** 登录会话标识（JWT jti），老设备为空 */
+    private String sessionId;
+
     private LocalDateTime lastActiveAt;
 
     private LocalDateTime createdAt;

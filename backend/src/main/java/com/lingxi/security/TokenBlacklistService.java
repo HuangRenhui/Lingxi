@@ -142,6 +142,15 @@ public class TokenBlacklistService {
      * 既不会因一次抖动踢掉所有在线用户，也不会在 Redis 长期故障时无限放行已注销令牌。</p>
      */
     public TokenState check(String token, Long userId, Date issuedAt) {
+        return check(token, userId, issuedAt, null);
+    }
+
+    /**
+     * 一次 MGET 校验黑名单、用户失效时间点与会话存活。
+     *
+     * @param jti 会话唯一标识；为空（老令牌）时跳过会话校验，保证平滑上线不掉线。
+     */
+    public TokenState check(String token, Long userId, Date issuedAt, String jti) {
         if (!StringUtils.hasText(token)) {
             return TokenState.OK;
         }
@@ -150,10 +159,17 @@ public class TokenBlacklistService {
             return TokenState.OK;
         }
         try {
-            List<String> keys = new ArrayList<>(2);
+            List<String> keys = new ArrayList<>(3);
             keys.add(RedisKeys.tokenBlacklist(token));
+            int invalidIndex = -1;
+            int sessionIndex = -1;
             if (userId != null) {
+                invalidIndex = keys.size();
                 keys.add(RedisKeys.userTokenInvalidBefore(userId));
+            }
+            if (StringUtils.hasText(jti)) {
+                sessionIndex = keys.size();
+                keys.add(RedisKeys.authSession(jti));
             }
             List<String> values = redisTemplate.opsForValue().multiGet(keys);
             bypassUntil = 0L;
@@ -164,12 +180,17 @@ public class TokenBlacklistService {
             if (local != null && isIssuedBefore(issuedAt, local)) {
                 return TokenState.INVALID;
             }
-            if (userId != null && values != null && values.size() > 1
-                    && StringUtils.hasText(values.get(1))) {
-                long invalidBefore = Long.parseLong(values.get(1).trim());
+            if (invalidIndex >= 0 && values != null && values.size() > invalidIndex
+                    && StringUtils.hasText(values.get(invalidIndex))) {
+                long invalidBefore = Long.parseLong(values.get(invalidIndex).trim());
                 if (isIssuedBefore(issuedAt, invalidBefore)) {
                     return TokenState.INVALID;
                 }
+            }
+            // 会话已被下线（key 不存在）则拒绝；无 jti 的老令牌 sessionIndex=-1，跳过校验。
+            if (sessionIndex >= 0 && values != null && values.size() > sessionIndex
+                    && values.get(sessionIndex) == null) {
+                return TokenState.INVALID;
             }
             return TokenState.OK;
         } catch (RuntimeException ex) {

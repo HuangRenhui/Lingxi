@@ -176,6 +176,7 @@ CREATE TABLE IF NOT EXISTS user_device (
     ip             VARCHAR(45)          DEFAULT NULL COMMENT '登录 IP',
     location       VARCHAR(64)          DEFAULT NULL COMMENT '登录地',
     current_flag   TINYINT     NOT NULL DEFAULT 0 COMMENT '当前设备：1 是 / 0 否',
+    session_id     VARCHAR(64)          DEFAULT NULL COMMENT '登录会话标识（JWT jti），用于设备下线真正失效令牌',
     last_active_at DATETIME             DEFAULT NULL COMMENT '最近活跃时间',
     created_at     DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     updated_at     DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
