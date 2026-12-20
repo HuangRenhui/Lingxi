@@ -21,3 +21,13 @@ export function updateAdminUser(id, data) {
 export function deleteAdminUser(id) {
   return request.delete(`/admin/users/${id}`)
 }
+
+/** 强制下线用户全部会话 */
+export function forceLogoutAdminUser(id) {
+  return request.post(`/admin/users/${id}/force-logout`)
+}
+
+/** 用户的在线会话列表 */
+export function listAdminUserSessions(id) {
+  return request.get(`/admin/users/${id}/sessions`)
+}

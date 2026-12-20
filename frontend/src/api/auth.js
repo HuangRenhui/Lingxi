@@ -24,6 +24,16 @@ export function getProfile() {
   return request.get('/auth/profile')
 }
 
+/** 我的在线会话列表 */
+export function listMySessions() {
+  return request.get('/auth/sessions')
+}
+
+/** 下线我的一个会话 */
+export function deleteMySession(jti) {
+  return request.delete(`/auth/sessions/${encodeURIComponent(jti)}`)
+}
+
 export function logout(token) {
   return request.post('/auth/logout', null, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},

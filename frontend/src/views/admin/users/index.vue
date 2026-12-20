@@ -78,11 +78,13 @@
             <span class="cell-sub">{{ row.updatedAt }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="130">
+        <el-table-column label="操作" width="240">
           <template #default="{ row }">
             <div class="actions">
               <el-button link type="primary" @click="openDetail(row)">详情</el-button>
               <el-button link @click="resetPassword(row)">重置密码</el-button>
+              <el-button link @click="openSessions(row)">会话</el-button>
+              <el-button link type="danger" @click="forceLogout(row)">强制下线</el-button>
             </div>
           </template>
         </el-table-column>
@@ -140,6 +142,25 @@
         </div>
       </template>
     </el-drawer>
+
+    <el-drawer v-model="sessionVisible" :title="`${sessionUser?.nickname || sessionUser?.username || ''} 的在线会话`" size="520px" append-to-body>
+      <div class="session-toolbar">
+        <span>共 {{ sessions.length }} 个在线会话</span>
+        <el-button v-if="sessions.length" type="danger" plain size="small" @click="forceLogout(sessionUser, true)">全部下线</el-button>
+      </div>
+      <el-table :data="sessions" size="small" v-loading="sessionLoading">
+        <el-table-column prop="deviceName" label="设备" min-width="120">
+          <template #default="{ row }">{{ row.deviceName || '未知设备' }}</template>
+        </el-table-column>
+        <el-table-column prop="ip" label="IP" width="130">
+          <template #default="{ row }">{{ row.ip || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="登录时间" width="170">
+          <template #default="{ row }">{{ formatTime(row.issuedAt * 1000) }}</template>
+        </el-table-column>
+        <template #empty><div class="table-empty">暂无在线会话</div></template>
+      </el-table>
+    </el-drawer>
   </div>
 </template>
 
@@ -149,7 +170,12 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
-import { listAdminUsers, updateAdminUser } from '@/api/adminUser'
+import {
+  listAdminUsers,
+  updateAdminUser,
+  forceLogoutAdminUser,
+  listAdminUserSessions
+} from '@/api/adminUser'
 import { fetchAllPages } from '@/utils/pagination'
 import { downloadCsv } from '@/utils/csv'
 
@@ -162,6 +188,10 @@ const page = ref(1)
 const pageSize = 10
 const drawerVisible = ref(false)
 const activeUser = ref(null)
+const sessionVisible = ref(false)
+const sessionLoading = ref(false)
+const sessionUser = ref(null)
+const sessions = ref([])
 
 const currentMonth = dayjs().format('YYYY 年 M 月')
 
@@ -244,6 +274,41 @@ async function onStatusChange(row) {
 function openDetail(row) {
   activeUser.value = row
   drawerVisible.value = true
+}
+
+async function openSessions(row) {
+  sessionUser.value = row
+  sessionVisible.value = true
+  sessionLoading.value = true
+  try {
+    const list = await listAdminUserSessions(row.id)
+    sessions.value = Array.isArray(list) ? list : []
+  } catch (error) {
+    sessions.value = []
+  } finally {
+    sessionLoading.value = false
+  }
+}
+
+async function forceLogout(row, fromDrawer = false) {
+  try {
+    await ElMessageBox.confirm(
+      `将强制下线 ${row.nickname || row.username} 的全部会话，该用户需要重新登录。确定继续吗？`,
+      '强制下线',
+      { confirmButtonText: '强制下线', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch (error) {
+    return
+  }
+  try {
+    await forceLogoutAdminUser(row.id)
+    ElMessage.success('已强制下线该用户全部会话')
+    if (fromDrawer) {
+      sessions.value = []
+    }
+  } catch (error) {
+    // 错误提示由请求拦截器统一处理
+  }
 }
 
 async function resetPassword(row) {

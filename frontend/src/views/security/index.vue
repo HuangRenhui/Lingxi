@@ -128,6 +128,33 @@
       <TablePager v-model:page="page" :total="devices.length" />
     </section>
 
+    <section class="panel">
+      <div class="section-head">
+        <h3>在线会话</h3>
+        <span>共 {{ sessions.length }} 个会话，可下线指定会话（含当前）</span>
+      </div>
+      <el-table :data="sessions" size="small" v-loading="sessionLoading">
+        <el-table-column label="设备" min-width="150">
+          <template #default="{ row }">
+            {{ row.deviceName || '未知设备' }}
+            <el-tag v-if="row.current" type="primary" size="small" effect="plain">当前</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="ip" label="IP 地址" width="140">
+          <template #default="{ row }">{{ row.ip || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="登录时间" width="170">
+          <template #default="{ row }">{{ formatSessionTime(row.issuedAt) }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="110">
+          <template #default="{ row }">
+            <el-button link type="danger" @click="offlineSession(row)">下线</el-button>
+          </template>
+        </el-table-column>
+        <template #empty><div class="table-empty">暂无在线会话</div></template>
+      </el-table>
+    </section>
+
     <section class="panel danger-card">
       <div class="danger-copy">
         <h3>危险操作</h3>
@@ -168,6 +195,7 @@ import { useStore } from 'vuex'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import dayjs from 'dayjs'
 import { deleteDevice, deleteDevices, listDevices } from '@/api/device'
+import { listMySessions, deleteMySession } from '@/api/auth'
 import PageHeader from '@/components/PageHeader.vue'
 import TablePager from '@/components/TablePager.vue'
 import {
@@ -230,6 +258,49 @@ async function fetchDevices() {
 }
 
 onMounted(fetchDevices)
+
+const sessions = ref([])
+const sessionLoading = ref(false)
+function formatSessionTime(seconds) {
+  return seconds ? dayjs(seconds * 1000).format('YYYY-MM-DD HH:mm') : '—'
+}
+async function fetchSessions() {
+  sessionLoading.value = true
+  try {
+    const list = await listMySessions()
+    sessions.value = Array.isArray(list) ? list : []
+  } catch (error) {
+    sessions.value = []
+  } finally {
+    sessionLoading.value = false
+  }
+}
+onMounted(fetchSessions)
+
+async function offlineSession(row) {
+  if (row.current) {
+    try {
+      await ElMessageBox.confirm('下线当前会话后需要重新登录，确认继续？', '下线当前会话', {
+        confirmButtonText: '下线', cancelButtonText: '取消', type: 'warning'
+      })
+    } catch (error) {
+      return
+    }
+  }
+  try {
+    await deleteMySession(row.jti)
+    ElMessage.success('会话已下线')
+    await fetchSessions()
+    if (row.current) {
+      // 当前会话被下线：清理本地登录态并跳转登录页
+      await store.dispatch('logout')
+      router.push('/login')
+    }
+  } catch (error) {
+    // 错误提示由请求拦截器统一处理
+  }
+}
+
 const savingPwd = ref(false)
 const rebindVisible = ref(false)
 
