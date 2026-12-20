@@ -267,8 +267,10 @@ async function sendCode() {
   sending.value = true
   try {
     const data = await sendEmailCode({ email })
-    if (data?.code) {
-      ElMessage.success(`验证码已发送（演示环境，验证码：${data.code}，仅在本机生效）`)
+    // 后端 dev 明文回传为裸字符串，Mock 为 { code }，生产为 null；三种形态都兼容
+    const plainCode = typeof data === 'string' ? data : data?.code
+    if (plainCode) {
+      ElMessage.success(`验证码已发送（演示环境，验证码：${plainCode}，仅在本机生效）`)
     } else {
       ElMessage.success('验证码已发送，请查收邮件')
     }

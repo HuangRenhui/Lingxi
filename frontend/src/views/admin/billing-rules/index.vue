@@ -139,12 +139,18 @@
               <el-input v-model="form.target" placeholder="例如：ChatGPT" />
             </el-form-item>
           </div>
-          <el-form-item label="模型" prop="model">
+          <el-form-item label="模型标识" prop="modelKey">
+            <el-select v-model="form.modelKey" filterable clearable placeholder="选择模型目录中的模型" @change="onModelKeyChange">
+              <el-option v-for="item in catalogOptions" :key="item.modelKey"
+                         :label="`${item.name}（${item.modelKey}）`" :value="item.modelKey" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="模型展示名" prop="model">
             <el-input v-model="form.model" placeholder="例如：GPT-6 Astra" />
           </el-form-item>
         </template>
         <el-form-item v-else label="计费对象">
-          <el-input :model-value="`${form.target} · ${form.model}`" disabled />
+          <el-input :model-value="`${form.target} · ${form.modelKey || form.model}`" disabled />
         </el-form-item>
         <template v-if="isTokenForm">
           <div class="form-row">
@@ -241,8 +247,21 @@ import {
 } from '@/api/adminBillingRule'
 import { fetchAllPages } from '@/utils/pagination'
 import { downloadCsv } from '@/utils/csv'
+import { listAdminModelCatalogs } from '@/api/adminModelCatalog'
 
 const categories = ['对话', '图片', '视频', '音乐']
+// 模型目录选项，供计费规则绑定 modelKey（网关按此匹配）
+const catalogOptions = ref([])
+async function loadCatalogOptions() {
+  try {
+    const result = await listAdminModelCatalogs({ page: 1, size: 100 })
+    const list = Array.isArray(result) ? result : result?.list
+    catalogOptions.value = Array.isArray(list) ? list : []
+  } catch (error) {
+    catalogOptions.value = []
+  }
+}
+onMounted(loadCatalogOptions)
 
 const rules = ref([])
 const demoMode = ref(false)
@@ -274,6 +293,7 @@ function toPayload(source, token) {
     category: source.category,
     target: String(source.target || '').trim(),
     model: String(source.model || '').trim(),
+    modelKey: String(source.modelKey || '').trim(),
     unit: String(source.unit || '').trim(),
     priceIn: token ? Number(source.priceIn) : Number(source.price),
     priceOut: token ? Number(source.priceOut) : 0,
@@ -325,6 +345,7 @@ const form = reactive({
   category: '对话',
   target: '',
   model: '',
+  modelKey: '',
   price: 0,
   priceIn: 0,
   priceOut: 0,
@@ -379,6 +400,15 @@ const formRules = {
   unit: [{ required: true, message: '请输入计费单位', trigger: 'blur' }]
 }
 
+// 选中目录模型后带出展示名、计费单位与类型，减少手工录入不一致
+function onModelKeyChange(key) {
+  const picked = catalogOptions.value.find(item => item.modelKey === key)
+  if (!picked) return
+  form.model = picked.name || key
+  if (picked.unit) form.unit = picked.unit
+  if (picked.category && categories.includes(picked.category)) form.category = picked.category
+}
+
 const stats = computed(() => {
   const enabled = rules.value.filter(item => item.enabled).length
   const margins = rules.value
@@ -398,7 +428,7 @@ const stats = computed(() => {
 const filtered = computed(() => {
   const text = keyword.value.trim().toLowerCase()
   return rules.value.filter(item => {
-    const matchKeyword = !text || `${item.target}${item.model}`.toLowerCase().includes(text)
+    const matchKeyword = !text || `${item.target}${item.model}${item.modelKey || ''}`.toLowerCase().includes(text)
     const matchCategory = category.value === 'all' || item.category === category.value
     const matchStatus =
       status.value === 'all' || (status.value === 'on' ? item.enabled : !item.enabled)
@@ -488,6 +518,7 @@ function openCreate() {
     category: '对话',
     target: '',
     model: '',
+    modelKey: '',
     price: 0,
     priceIn: 0,
     priceOut: 0,
@@ -510,6 +541,7 @@ function openEdit(row) {
     category: row.category,
     target: row.target,
     model: row.model,
+    modelKey: row.modelKey || '',
     price: row.price,
     priceIn: row.priceIn,
     priceOut: row.priceOut,
@@ -533,6 +565,12 @@ async function saveRule() {
     return
   }
 
+  // 后端模式下 modelKey 必填：网关按它匹配计费规则，缺失会导致调用按 0 计费
+  if (!demoMode.value && !String(form.modelKey || '').trim()) {
+    ElMessage.warning('请选择模型标识（网关按此匹配计费）')
+    return
+  }
+
   if (formMargin.value !== null && formMargin.value < 0) {
     try {
       await ElMessageBox.confirm(
@@ -549,7 +587,8 @@ async function saveRule() {
   const payload = toPayload(form, tokenPricing)
 
   if (isCreate.value) {
-    const duplicated = rules.value.some(item => item.target === payload.target && item.model === payload.model)
+    const duplicated = rules.value.some(item =>
+      item.target === payload.target && (item.modelKey || item.model) === (payload.modelKey || payload.model))
     if (duplicated) {
       ElMessage.warning('该应用与模型的计费规则已存在，请直接编辑已有规则')
       return
@@ -560,6 +599,7 @@ async function saveRule() {
         category: payload.category,
         target: payload.target,
         model: payload.model,
+        modelKey: payload.modelKey,
         price: tokenPricing ? 0 : payload.priceIn,
         priceIn: payload.priceIn,
         priceOut: payload.priceOut,
