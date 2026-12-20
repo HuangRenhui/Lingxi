@@ -27,8 +27,11 @@ public class BillingRule {
     /** 应用名称 */
     private String target;
 
-    /** 模型名称 */
+    /** 模型展示名 */
     private String model;
+
+    /** 模型标识，与 model_catalog.model_key 对齐，网关按此匹配计费规则 */
+    private String modelKey;
 
     /** 计费单位 */
     private String unit;

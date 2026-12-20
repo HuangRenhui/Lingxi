@@ -54,6 +54,12 @@ services:
       SPRING_DATA_REDIS_PORT: 6379
       SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD}
       JWT_SECRET: ${JWT_SECRET:?请先在 .env 中设置 JWT_SECRET（至少 32 字符）}
+      # 邮件验证码：未配置则跳过发信（开发环境仍回传明文）
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
       TZ: Asia/Shanghai
       LOG_PATH: /app/logs
     ports:

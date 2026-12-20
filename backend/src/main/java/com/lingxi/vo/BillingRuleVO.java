@@ -24,6 +24,8 @@ public class BillingRuleVO implements Serializable {
 
     private String model;
 
+    private String modelKey;
+
     private String unit;
 
     private BigDecimal priceIn;

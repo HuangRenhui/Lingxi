@@ -25,8 +25,12 @@ public class BillingRuleUpdateRequest {
     private String target;
 
     @Size(max = 64, message = "模型名称不能超过 64 个字符")
-    @Schema(description = "模型名称")
+    @Schema(description = "模型展示名")
     private String model;
+
+    @Size(max = 64, message = "模型标识不能超过 64 个字符")
+    @Schema(description = "模型标识，与模型目录 modelKey 对齐")
+    private String modelKey;
 
     @Size(max = 32, message = "计费单位不能超过 32 个字符")
     @Schema(description = "计费单位")

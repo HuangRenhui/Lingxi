@@ -12,14 +12,14 @@ import org.apache.ibatis.annotations.Update;
 public interface BillingRuleMapper extends BaseMapper<BillingRule> {
 
     /**
-     * 按「目标 + 模型」查询，包含已逻辑删除的记录。
+     * 按「目标 + 模型标识」查询，包含已逻辑删除的记录。
      *
-     * <p>唯一索引为 (target, model, deleted)，删除后重建同键规则会撞索引；
+     * <p>唯一索引为 (target, model_key, deleted)，删除后重建同键规则会撞索引；
      * 创建前先看历史记录，存在则复用该行。</p>
      */
-    @Select("SELECT * FROM billing_rule WHERE target = #{target} AND model = #{model} LIMIT 1")
-    BillingRule selectByTargetAndModelIncludeDeleted(@Param("target") String target,
-                                                     @Param("model") String model);
+    @Select("SELECT * FROM billing_rule WHERE target = #{target} AND model_key = #{modelKey} LIMIT 1")
+    BillingRule selectByTargetAndModelKeyIncludeDeleted(@Param("target") String target,
+                                                        @Param("modelKey") String modelKey);
 
     /**
      * 恢复一条已逻辑删除的计费规则。

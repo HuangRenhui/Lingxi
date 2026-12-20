@@ -30,8 +30,13 @@ public class BillingRuleCreateRequest {
 
     @NotBlank(message = "模型名称不能为空")
     @Size(max = 64, message = "模型名称不能超过 64 个字符")
-    @Schema(description = "模型名称", example = "GPT-6 Astra")
+    @Schema(description = "模型展示名", example = "GPT-6 Astra")
     private String model;
+
+    @NotBlank(message = "模型标识不能为空")
+    @Size(max = 64, message = "模型标识不能超过 64 个字符")
+    @Schema(description = "模型标识，与模型目录 modelKey 对齐", example = "gpt-6-astra")
+    private String modelKey;
 
     @NotBlank(message = "计费单位不能为空")
     @Size(max = 32, message = "计费单位不能超过 32 个字符")

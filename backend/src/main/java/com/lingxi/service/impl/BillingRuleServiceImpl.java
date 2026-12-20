@@ -43,7 +43,9 @@ public class BillingRuleServiceImpl implements BillingRuleService {
                 .and(likeKeyword != null, item -> item
                         .like(BillingRule::getTarget, likeKeyword)
                         .or()
-                        .like(BillingRule::getModel, likeKeyword))
+                        .like(BillingRule::getModel, likeKeyword)
+                        .or()
+                        .like(BillingRule::getModelKey, likeKeyword))
                 .eq(StringUtils.hasText(category), BillingRule::getCategory, category)
                 .eq(enabled != null, BillingRule::getEnabled, enabled)
                 .orderByDesc(BillingRule::getId);
@@ -64,9 +66,10 @@ public class BillingRuleServiceImpl implements BillingRuleService {
         requireAdmin();
         String target = request.getTarget().trim();
         String model = request.getModel().trim();
-        // 唯一索引为 (target, model, deleted)，删除后重建同键规则会撞索引：
+        String modelKey = request.getModelKey().trim();
+        // 唯一索引为 (target, model_key, deleted)，删除后重建同键规则会撞索引：
         // 存在历史记录时直接复用该行，而不是插入新行。
-        BillingRule existing = billingRuleMapper.selectByTargetAndModelIncludeDeleted(target, model);
+        BillingRule existing = billingRuleMapper.selectByTargetAndModelKeyIncludeDeleted(target, modelKey);
         if (existing != null && !Integer.valueOf(1).equals(existing.getDeleted())) {
             throw new BusinessException(ResultCode.DATA_CONFLICT);
         }
@@ -74,6 +77,7 @@ public class BillingRuleServiceImpl implements BillingRuleService {
         rule.setCategory(request.getCategory().trim());
         rule.setTarget(target);
         rule.setModel(model);
+        rule.setModelKey(modelKey);
         rule.setUnit(request.getUnit().trim());
         rule.setPriceIn(request.getPriceIn());
         rule.setPriceOut(request.getPriceOut());
@@ -99,25 +103,30 @@ public class BillingRuleServiceImpl implements BillingRuleService {
         BillingRule rule = getRule(id);
 
         String target = rule.getTarget();
-        String model = rule.getModel();
+        String modelKey = nullToEmpty(rule.getModelKey());
         if (request.getTarget() != null) {
             target = trimmedOrThrow(request.getTarget());
         }
-        if (request.getModel() != null) {
-            model = trimmedOrThrow(request.getModel());
+        if (request.getModelKey() != null) {
+            modelKey = request.getModelKey().trim();
         }
         // 只写入本次传入的字段，避免整实体回写覆盖并发修改
         BillingRule patch = new BillingRule();
         patch.setId(id);
         boolean changed = false;
-        if (!target.equals(rule.getTarget()) || !model.equals(rule.getModel())) {
-            BillingRule other = billingRuleMapper.selectByTargetAndModelIncludeDeleted(target, model);
+        if (!target.equals(rule.getTarget()) || !modelKey.equals(nullToEmpty(rule.getModelKey()))) {
+            BillingRule other = billingRuleMapper.selectByTargetAndModelKeyIncludeDeleted(target, modelKey);
             // 唯一索引包含 deleted 列，已逻辑删除的行不构成冲突
             if (other != null && !other.getId().equals(id) && !Integer.valueOf(1).equals(other.getDeleted())) {
                 throw new BusinessException(ResultCode.DATA_CONFLICT);
             }
             patch.setTarget(target);
-            patch.setModel(model);
+            patch.setModelKey(modelKey);
+            changed = true;
+        }
+        if (request.getModel() != null) {
+            // 展示名不参与唯一键，单独更新
+            patch.setModel(trimmedOrThrow(request.getModel()));
             changed = true;
         }
 
@@ -184,14 +193,31 @@ public class BillingRuleServiceImpl implements BillingRuleService {
         }
         String normalizedModel = model.trim();
         String normalizedTarget = StringUtils.hasText(target) ? target.trim() : "CHAT";
-        // 精确规则优先；没有配置应用专属规则时，回退到 CHAT 通用规则。
+        // 按 model_key 匹配：精确规则优先，其次回退 CHAT 通用规则。
         BillingRule exact = billingRuleMapper.selectOne(new LambdaQueryWrapper<BillingRule>()
+                .eq(BillingRule::getEnabled, 1)
+                .eq(BillingRule::getTarget, normalizedTarget)
+                .eq(BillingRule::getModelKey, normalizedModel)
+                .last("LIMIT 1"));
+        if (exact != null) {
+            return exact;
+        }
+        BillingRule fallback = billingRuleMapper.selectOne(new LambdaQueryWrapper<BillingRule>()
+                .eq(BillingRule::getEnabled, 1)
+                .eq(BillingRule::getTarget, "CHAT")
+                .eq(BillingRule::getModelKey, normalizedModel)
+                .last("LIMIT 1"));
+        if (fallback != null) {
+            return fallback;
+        }
+        // 兼容存量按展示名录入的规则：改用 model 列再匹配一次，避免历史配置失效。
+        BillingRule legacy = billingRuleMapper.selectOne(new LambdaQueryWrapper<BillingRule>()
                 .eq(BillingRule::getEnabled, 1)
                 .eq(BillingRule::getTarget, normalizedTarget)
                 .eq(BillingRule::getModel, normalizedModel)
                 .last("LIMIT 1"));
-        if (exact != null) {
-            return exact;
+        if (legacy != null) {
+            return legacy;
         }
         return billingRuleMapper.selectOne(new LambdaQueryWrapper<BillingRule>()
                 .eq(BillingRule::getEnabled, 1)
@@ -222,12 +248,17 @@ public class BillingRuleServiceImpl implements BillingRuleService {
         return trimmed;
     }
 
+    private String nullToEmpty(String value) {
+        return value == null ? "" : value;
+    }
+
     private BillingRuleVO toVO(BillingRule rule) {
         BillingRuleVO vo = new BillingRuleVO();
         vo.setId(rule.getId());
         vo.setCategory(rule.getCategory());
         vo.setTarget(rule.getTarget());
         vo.setModel(rule.getModel());
+        vo.setModelKey(rule.getModelKey());
         vo.setUnit(rule.getUnit());
         vo.setPriceIn(rule.getPriceIn());
         vo.setPriceOut(rule.getPriceOut());

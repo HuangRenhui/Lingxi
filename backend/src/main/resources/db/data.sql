@@ -221,3 +221,16 @@ VALUES ('gpt-6-astra', 'GPT-6 Astra', 'chatgpt', 'OpenAI', 'OpenAI', 'chat', '�
         '首', 0.560000, 1.00, '—', 0.7, 8192, 16, '从提示词生成完整歌曲与人声。', 1, 1, 0),
        ('producer-2', 'FUZZ-2.0 Pro', 'producer', 'Producer', 'Suno', 'music', '编曲,分轨',
         '首', 0.580000, 1.00, '—', 0.7, 8192, 17, '编曲与分轨导出。', 0, 1, 0);
+
+-- 计费规则种子：target 用 CHAT 通用键，model_key 与 model_catalog 对齐，网关按此命中扣费。
+-- 对话类录入输入/输出/缓存输入三档售价与输入/输出两档成本；非对话类用 input 单价表示单次售价。
+INSERT IGNORE INTO billing_rule (category, target, model, model_key, unit, price_in, price_out,
+                                 price_cached_in, cost_in, cost_out, multiplier, enabled, deleted)
+VALUES
+       ('对话', 'CHAT', 'GPT-6 Luna', 'gpt-6-luna', '1K tokens', 0.020000, 0.060000, 0.010000, 0.010000, 0.030000, 1.00, 1, 0),
+       ('对话', 'CHAT', 'Claude Opus 5.5', 'claude-opus-5', '1K tokens', 0.030000, 0.090000, 0.015000, 0.015000, 0.045000, 1.00, 1, 0),
+       ('对话', 'CHAT', 'Gemini 3.1 Pro', 'gemini-3-pro', '1K tokens', 0.015000, 0.045000, 0.008000, 0.008000, 0.022000, 1.00, 1, 0),
+       ('对话', 'CHAT', 'DeepSeek V4 Pro', 'deepseek-v4-pro', '1K tokens', 0.004000, 0.012000, 0.002000, 0.002000, 0.006000, 1.00, 1, 0),
+       ('对话', 'CHAT', 'Kimi K3', 'kimi-k3', '1K tokens', 0.003000, 0.009000, 0.001500, 0.001500, 0.004500, 1.00, 1, 0),
+       ('图片', 'CHAT', 'nano-banana', 'nano-banana', '张', 0.140000, 0, 0, 0.100000, 0, 1.00, 1, 0),
+       ('音乐', 'CHAT', 'Suno v6', 'suno-v6', '首', 0.560000, 0, 0, 0.400000, 0, 1.00, 1, 0);
