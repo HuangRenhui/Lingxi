@@ -67,7 +67,7 @@
           <div class="table-empty">暂无变更记录</div>
         </template>
       </el-table>
-      <TablePager v-model:page="page" :total="history.length" />
+      <TablePager v-model:page="page" :total="historyTotal" />
     </section>
 
     <el-dialog v-model="editVisible" title="编辑套餐" width="520px">
@@ -118,7 +118,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { readJson, writeJson } from '@/utils/storage'
 import dayjs from 'dayjs'
@@ -127,12 +127,15 @@ import StatCard from '@/components/StatCard.vue'
 import TablePager from '@/components/TablePager.vue'
 import { loadAdminPlans, saveAdminPlans } from '@/mock/admin-extra'
 import { listAdminPlans, updateAdminPlan } from '@/api/adminPlan'
+import { listAdminPlanLogs } from '@/api/adminPlanLog'
 
 const HISTORY_KEY = 'lingxi-admin-plan-logs'
 
 const plans = ref([])
 const demoMode = ref(false)
-const history = ref(loadHistory())
+const history = ref([])
+const historyTotal = ref(0)
+const historyBackendMode = ref(false)
 const editVisible = ref(false)
 const featuresText = ref('')
 const currentId = ref('')
@@ -191,13 +194,35 @@ async function loadAll(silent = false) {
       demoMode.value = true
     }
   }
-  history.value = import.meta.env.DEV ? loadHistory() : []
+  await loadHistory()
   if (!silent) {
     ElMessage.success('已刷新套餐配置')
   }
 }
 
+// 变更记录：后端优先，后端不可达或非开发环境回退本地演示数据
+async function loadHistory() {
+  try {
+    const result = await listAdminPlanLogs({ page: page.value, size: pageSize })
+    const list = Array.isArray(result) ? result : result?.list
+    if (Array.isArray(list)) {
+      history.value = list
+      historyTotal.value = Number(result?.total || list.length)
+      historyBackendMode.value = true
+      return
+    }
+    throw new Error('invalid history payload')
+  } catch (error) {
+    const cached = import.meta.env.DEV ? readJson(HISTORY_KEY, null) : null
+    history.value = Array.isArray(cached) ? cached : []
+    historyTotal.value = history.value.length
+    historyBackendMode.value = false
+  }
+}
+
 onMounted(() => loadAll(true))
+
+watch(page, () => loadHistory())
 
 // 仅展示可由套餐数据直接推导的指标；付费用户数、订阅收入等需要后端统计接口，不能写死假数字
 const stats = computed(() => {
@@ -210,14 +235,10 @@ const stats = computed(() => {
 })
 
 const paged = computed(() =>
-  history.value.slice((page.value - 1) * pageSize, page.value * pageSize)
+  historyBackendMode.value
+    ? history.value
+    : history.value.slice((page.value - 1) * pageSize, page.value * pageSize)
 )
-
-function loadHistory() {
-  // 只展示本机真实发生过的调整记录，不再预置虚构的变更历史
-  const cached = readJson(HISTORY_KEY, null)
-  return Array.isArray(cached) ? cached : []
-}
 
 async function togglePlan(plan) {
   if (demoMode.value) {
@@ -309,17 +330,23 @@ async function savePlan() {
     }
   }
 
-  const after = `标识 ${payload.planKey} / 排序 ${payload.sortOrder} / 月付 ¥${form.monthly} / 积分 ${form.credits}`
-  const record = {
-    id: `pl-${Date.now()}`,
-    createdAt: dayjs().format('YYYY-MM-DD HH:mm'),
-    planName: payload.name,
-    action: `${before} → ${after}`,
-    operator: 'admin'
-  }
-  history.value = [record, ...history.value].slice(0, 20)
-  if (!writeJson(HISTORY_KEY, history.value)) {
-    ElMessage.warning('本地存储不可用，套餐变更记录仅保留到刷新前')
+  if (demoMode.value) {
+    // 演示模式：变更记录写本地；后端模式下由 update 接口在服务端落流水，这里只刷新展示
+    const after = `标识 ${payload.planKey} / 排序 ${payload.sortOrder} / 月付 ¥${form.monthly} / 积分 ${form.credits}`
+    const record = {
+      id: `pl-${Date.now()}`,
+      createdAt: dayjs().format('YYYY-MM-DD HH:mm'),
+      planName: payload.name,
+      action: `${before} → ${after}`,
+      operator: 'admin'
+    }
+    const next = [record, ...history.value].slice(0, 20)
+    if (writeJson(HISTORY_KEY, next)) {
+      history.value = next
+      historyTotal.value = next.length
+    } else {
+      ElMessage.warning('本地存储不可用，套餐变更记录仅保留到刷新前')
+    }
   }
   editVisible.value = false
   ElMessage.success('套餐已保存')

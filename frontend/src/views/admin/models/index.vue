@@ -321,6 +321,7 @@ import {
   updateAdminModelCatalogEnabled
 } from '@/api/adminModelCatalog'
 import { loadBackendCatalog } from '@/utils/model-catalog'
+import { listApplicationSwitches, saveApplicationSwitch } from '@/api/adminApplicationSwitch'
 
 const router = useRouter()
 const categoryLabel = { chat: '对话', image: '图片', video: '视频', music: '音乐' }
@@ -388,6 +389,16 @@ const categories = [
 ]
 
 const statusMap = ref(loadModelStatus())
+// 后端不可达时保留本地演示值，后端返回后以其为准（换设备也一致）
+async function loadAppStatus() {
+  try {
+    const backend = await listApplicationSwitches()
+    statusMap.value = { ...statusMap.value, ...(backend || {}) }
+    saveModelStatus(statusMap.value)
+  } catch (error) {
+    // 错误提示由请求拦截器统一处理，回退本地值
+  }
+}
 
 const stats = computed(() => ({
   enabled: catalogStats.value.enabled,
@@ -423,6 +434,8 @@ async function loadData() {
     ])
     catalog.value = (list.list || []).map(fromVO)
     catalogStats.value = summary
+    // 应用开关与模型目录一并加载
+    await loadAppStatus()
     // 同步刷新用户端缓存，使后台上下架立即反映到创作页
     await loadBackendCatalog()
   } catch (error) {
@@ -565,10 +578,17 @@ function isEnabled(key) {
   return statusMap.value[key] !== false
 }
 
-function toggleApp(app) {
-  statusMap.value = { ...statusMap.value, [app.key]: !isEnabled(app.key) }
-  saveModelStatus(statusMap.value)
-  ElMessage.success(isEnabled(app.key) ? `「${app.title}」已上线` : `「${app.title}」已下线`)
+async function toggleApp(app) {
+  const enabled = !isEnabled(app.key)
+  // 先写后端再更新本地：失败时保持原状态，避免服务端与页面不一致
+  try {
+    await saveApplicationSwitch({ appKey: app.key, enabled })
+    statusMap.value = { ...statusMap.value, [app.key]: enabled }
+    saveModelStatus(statusMap.value)
+    ElMessage.success(enabled ? `「${app.title}」已上线` : `「${app.title}」已下线`)
+  } catch (error) {
+    // 错误提示由请求拦截器统一处理
+  }
 }
 
 function openModels(app) {
