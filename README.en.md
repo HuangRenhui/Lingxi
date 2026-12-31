@@ -314,4 +314,4 @@ See the [API documentation](./docs/接口文档.md) for fields and examples (Chi
 
 ## License
 
-No license file is included yet. Add one before distribution.
+Licensed under the [MIT + No Capture License (MITNC-1.1)](LICENSE). See [LICENSE](LICENSE) for the full terms.
