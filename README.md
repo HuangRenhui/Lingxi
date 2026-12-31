@@ -370,6 +370,6 @@ lingxi/
 
 ## License
 
-本项目基于 [Apache License 2.0](LICENSE) 分发，完整条款见仓库根目录的 [`LICENSE`](LICENSE) 文件。
+本项目基于 [MIT + No Capture License (MITNC-1.1)](LICENSE) 分发，完整条款见仓库根目录的 [`LICENSE`](LICENSE) 文件。
 
-你可以自由使用、修改与再分发，包括商业用途，但需保留版权与许可声明，并在修改过的文件中注明变更。
+对普通使用者而言等同 MIT 宽松条款：可自由使用、修改、分发与商业使用，只需保留版权与许可声明。第 2 条排除了实施「不对称研究限制」或「VIP 门控」的 AI 实验室（Excluded Party），该排除对下游再分发同样生效。
